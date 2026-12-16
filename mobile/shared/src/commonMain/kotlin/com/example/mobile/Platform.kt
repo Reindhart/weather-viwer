@@ -1,7 +1,4 @@
 package com.example.mobile
 
-interface Platform {
-    val name: String
-}
-
-expect fun getPlatform(): Platform
+// Local wall-clock time, for the automatic light/dark theme (themeAt).
+expect fun minutesOfDay(): Int

@@ -1,20 +1,39 @@
 @import 'tailwindcss';
 
+/* Theme follows the system clock (see themeAt), not the OS preference. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+	--color-fg: var(--fg);
+	--color-surface: var(--surface);
+}
+
+:root {
+	--fg: #0f172a;
+	--surface: #ffffff;
+	color-scheme: light;
+}
+:root.dark {
+	--fg: #ffffff;
+	--surface: #020617;
+	color-scheme: dark;
+}
+
 @layer components {
 	.card {
-		@apply rounded-2xl border border-white/10 bg-white/10 p-4 shadow-lg shadow-black/20 backdrop-blur-md;
+		@apply rounded-2xl border border-fg/10 bg-surface/55 p-4 shadow-lg shadow-black/5 backdrop-blur-md dark:bg-white/10 dark:shadow-black/20;
 	}
 	.card-title {
-		@apply mb-3 text-sm font-semibold tracking-wide text-white/70 uppercase;
+		@apply mb-3 text-sm font-semibold tracking-wide text-fg/70 uppercase;
 	}
 	.stats {
-		@apply grid grid-cols-3 gap-px overflow-hidden rounded-xl bg-white/10;
+		@apply grid grid-cols-3 gap-px overflow-hidden rounded-xl bg-fg/10;
 	}
 }
 
 * {
 	scrollbar-width: thin;
-	scrollbar-color: rgb(255 255 255 / 0.25) transparent;
+	scrollbar-color: color-mix(in srgb, var(--fg) 25%, transparent) transparent;
 }
 
 details > summary {

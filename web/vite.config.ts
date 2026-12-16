@@ -5,7 +5,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
 	// Dev: forward API calls to the Rust backend (cargo run, :8080).
-	server: { proxy: { '/api': 'http://localhost:8080' } },
+	server: { proxy: { '/api': 'http://127.0.0.1:8080' } },
 	// Pre-bundling breaks MapLibre's worker URL ("Worker failed to load").
 	optimizeDeps: { exclude: ['maplibre-gl'] },
 	plugins: [

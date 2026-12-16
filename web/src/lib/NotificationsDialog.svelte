@@ -1,0 +1,131 @@
+<script lang="ts">
+	import { X } from '@lucide/svelte';
+	import { ensurePermission, saveSettings, send, type NotifySettings } from './notify';
+
+	type Toggle = 'startEnd' | 'radius' | 'extreme' | 'storms';
+	let { settings = $bindable() }: { settings: NotifySettings } = $props();
+	let dialog: HTMLDialogElement;
+	let denied = $state(false);
+
+	export function open() {
+		dialog.showModal();
+	}
+
+	async function toggle(key: Toggle) {
+		const next = !settings[key];
+		if (next && !(await ensurePermission())) {
+			denied = true;
+			return;
+		}
+		denied = false;
+		settings = { ...settings, [key]: next };
+		saveSettings(settings);
+	}
+	function setKm(km: NotifySettings['km']) {
+		settings = { ...settings, km };
+		saveSettings(settings);
+	}
+</script>
+
+{#snippet toggleRow(key: Toggle, title: string, desc: string)}
+	<label class="flex cursor-pointer items-center gap-4 py-3">
+		<span class="flex-1">
+			<span class="block font-medium">{title}</span>
+			<span class="text-sm text-fg/60">{desc}</span>
+		</span>
+		<input
+			type="checkbox"
+			role="switch"
+			class="peer sr-only"
+			checked={settings[key]}
+			onchange={() => toggle(key)}
+		/>
+		<span
+			class="relative h-7 w-12 shrink-0 rounded-full bg-fg/20 transition peer-checked:bg-sky-600 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400 after:absolute after:top-1 after:left-1 after:size-5 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5"
+			aria-hidden="true"
+		></span>
+	</label>
+{/snippet}
+
+<dialog
+	bind:this={dialog}
+	class="m-auto max-h-[85dvh] w-[min(28rem,92vw)] overflow-y-auto rounded-2xl bg-surface p-5 text-fg shadow-2xl backdrop:bg-black/50"
+	onclick={(e) => e.target === dialog && dialog.close()}
+>
+	<header class="mb-2 flex items-center justify-between">
+		<h2 class="text-lg font-semibold">Notificaciones</h2>
+		<button
+			class="rounded-full p-1 hover:bg-fg/10"
+			onclick={() => dialog.close()}
+			aria-label="Cerrar"
+		>
+			<X size={20} />
+		</button>
+	</header>
+
+	<h3 class="mt-3 text-sm font-semibold text-sky-700 dark:text-sky-300">Lluvia, nieve y granizo</h3>
+	<div class="divide-y divide-fg/10">
+		{@render toggleRow(
+			'startEnd',
+			'Hora de inicio y fin',
+			'Aviso cuando vaya a empezar o terminar de llover en tu ubicación (próxima hora).'
+		)}
+		{@render toggleRow(
+			'radius',
+			'Precipitación dentro del radio',
+			'Aviso cuando llueva alrededor de tu ubicación.'
+		)}
+	</div>
+	{#if settings.radius}
+		<div class="flex items-center gap-2 pb-2 text-sm" role="group" aria-label="Radio">
+			<span class="text-fg/60">Radio:</span>
+			{#each [10, 25, 50] as const as km (km)}
+				<button
+					class="rounded-full px-3 py-1 {settings.km === km
+						? 'bg-sky-600 text-white'
+						: 'bg-fg/10 hover:bg-fg/20'}"
+					aria-pressed={settings.km === km}
+					onclick={() => setKm(km)}
+				>
+					{km} km
+				</button>
+			{/each}
+		</div>
+	{/if}
+	{#if denied}
+		<p class="rounded-lg bg-red-500/15 p-2 text-sm" role="alert">
+			El navegador bloqueó las notificaciones. Actívalas en los permisos del sitio.
+		</p>
+	{/if}
+
+	<h3 class="mt-4 text-sm font-semibold text-sky-700 dark:text-sky-300">Clima extremo</h3>
+	<div class="divide-y divide-fg/10">
+		{@render toggleRow(
+			'extreme',
+			'Condiciones peligrosas',
+			'Tormentas, granizo, lluvia intensa, rachas fuertes, calor extremo, heladas o UV extremo en las próximas 24 h, según el pronóstico.'
+		)}
+		{@render toggleRow(
+			'storms',
+			'Ciclones tropicales',
+			'Depresiones, tormentas tropicales y huracanes activos a menos de 1000 km.'
+		)}
+	</div>
+	<p class="pb-2 text-xs text-fg/50">
+		No son avisos oficiales; consulta siempre a Protección Civil y al Servicio Meteorológico
+		Nacional.
+	</p>
+
+	<div class="mt-3 flex items-center justify-between border-t border-fg/10 pt-3 text-xs text-fg/50">
+		<span>Se revisa cada 10 min mientras la app está abierta.</span>
+		<button
+			class="rounded-full bg-fg/10 px-3 py-1 text-fg hover:bg-fg/20"
+			onclick={async () =>
+				(await ensurePermission())
+					? send('Así se verán los avisos del clima.', { force: true })
+					: (denied = true)}
+		>
+			Probar
+		</button>
+	</div>
+</dialog>

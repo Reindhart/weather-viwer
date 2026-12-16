@@ -40,6 +40,8 @@
 		"vite": "^8.3.8"
 	},
 	"dependencies": {
+		"@bybas/weather-icons": "^2.0.0",
+		"@lucide/svelte": "^1.92.0",
 		"maplibre-gl": "^6.22.0"
 	}
 }

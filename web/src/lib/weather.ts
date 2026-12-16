@@ -1,42 +1,60 @@
 // Pure helpers over Open-Meteo data. No DOM, so they can be ported 1:1 to Kotlin/Rust.
 
-const WMO: Record<number, [string, string, string?]> = {
-	0: ['Despejado', '☀️', '🌙'],
-	1: ['Mayormente despejado', '🌤️', '🌙'],
-	2: ['Parcialmente nublado', '⛅', '☁️'],
-	3: ['Nublado', '☁️'],
-	45: ['Niebla', '🌫️'],
-	48: ['Niebla con escarcha', '🌫️'],
-	51: ['Llovizna ligera', '🌦️', '🌧️'],
-	53: ['Llovizna', '🌦️', '🌧️'],
-	55: ['Llovizna intensa', '🌧️'],
-	56: ['Llovizna helada', '🌧️'],
-	57: ['Llovizna helada intensa', '🌧️'],
-	61: ['Lluvia ligera', '🌦️', '🌧️'],
-	63: ['Lluvia', '🌧️'],
-	65: ['Lluvia fuerte', '🌧️'],
-	66: ['Lluvia helada', '🌧️'],
-	67: ['Lluvia helada fuerte', '🌧️'],
-	71: ['Nevada ligera', '🌨️'],
-	73: ['Nevada', '🌨️'],
-	75: ['Nevada fuerte', '❄️'],
-	77: ['Granizo fino', '🌨️'],
-	80: ['Chubascos ligeros', '🌦️', '🌧️'],
-	81: ['Chubascos', '🌧️'],
-	82: ['Chubascos violentos', '⛈️'],
-	85: ['Chubascos de nieve', '🌨️'],
-	86: ['Chubascos de nieve fuertes', '❄️'],
-	95: ['Tormenta', '⛈️'],
-	96: ['Tormenta con granizo', '⛈️'],
-	99: ['Tormenta con granizo fuerte', '⛈️']
+// WMO code → [label, Meteocons icon (day variant)]. Night variant is derived by swapping "-day" for "-night".
+const WMO: Record<number, [string, string]> = {
+	0: ['Despejado', 'clear-day'],
+	1: ['Mayormente despejado', 'partly-cloudy-day'],
+	2: ['Parcialmente nublado', 'overcast-day'],
+	3: ['Nublado', 'cloudy'],
+	45: ['Niebla', 'fog-day'],
+	48: ['Niebla con escarcha', 'fog-day'],
+	51: ['Llovizna ligera', 'partly-cloudy-day-drizzle'],
+	53: ['Llovizna', 'drizzle'],
+	55: ['Llovizna intensa', 'drizzle'],
+	56: ['Llovizna helada', 'sleet'],
+	57: ['Llovizna helada intensa', 'sleet'],
+	61: ['Lluvia ligera', 'partly-cloudy-day-rain'],
+	63: ['Lluvia', 'rain'],
+	65: ['Lluvia fuerte', 'rain'],
+	66: ['Lluvia helada', 'sleet'],
+	67: ['Lluvia helada fuerte', 'sleet'],
+	71: ['Nevada ligera', 'partly-cloudy-day-snow'],
+	73: ['Nevada', 'snow'],
+	75: ['Nevada fuerte', 'snow'],
+	77: ['Granizo fino', 'hail'],
+	80: ['Chubascos ligeros', 'partly-cloudy-day-rain'],
+	81: ['Chubascos', 'rain'],
+	82: ['Chubascos violentos', 'thunderstorms-rain'],
+	85: ['Chubascos de nieve', 'partly-cloudy-day-snow'],
+	86: ['Chubascos de nieve fuertes', 'snow'],
+	95: ['Tormenta', 'thunderstorms-day'],
+	96: ['Tormenta con granizo', 'hail'],
+	99: ['Tormenta con granizo fuerte', 'hail']
 };
 
 export function sky(code: number, isDay = true) {
-	const [label, day, night] = WMO[code] ?? ['—', '❔'];
-	return { label, icon: isDay ? day : (night ?? day) };
+	const [label, icon] = WMO[code] ?? ['—', 'not-available'];
+	return { label, icon: isDay ? icon : icon.replace('-day', '-night') };
 }
 
-const DIRS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSO', 'SO', 'OSO', 'O', 'ONO', 'NO', 'NNO'];
+const DIRS = [
+	'N',
+	'NNE',
+	'NE',
+	'ENE',
+	'E',
+	'ESE',
+	'SE',
+	'SSE',
+	'S',
+	'SSO',
+	'SO',
+	'OSO',
+	'O',
+	'ONO',
+	'NO',
+	'NNO'
+];
 export const windDir = (deg: number) => DIRS[Math.round(deg / 22.5) % 16];
 
 export function uvLabel(uv: number) {
@@ -46,6 +64,8 @@ export function uvLabel(uv: number) {
 	if (uv < 11) return 'Muy alto';
 	return 'Extremo';
 }
+export const uvIcon = (uv: number) =>
+	uv < 0.5 ? 'uv-index' : `uv-index-${Math.min(11, Math.round(uv))}`;
 
 // US AQI scale.
 export function aqiLevel(aqi: number) {
@@ -57,32 +77,36 @@ export function aqiLevel(aqi: number) {
 	return { label: 'Peligroso', color: '#9f1239' };
 }
 
-const SYNODIC = 29.530588853;
-const REF_NEW_MOON = Date.UTC(2000, 0, 6, 18, 14);
-const DAY = 86_400_000;
-const PHASES = ['Luna nueva', 'Luna creciente', 'Cuarto creciente', 'Gibosa creciente', 'Luna llena', 'Gibosa menguante', 'Cuarto menguante', 'Luna menguante'];
-const MOONS = ['🌑', '🌒', '🌓', '🌔', '🌕', '🌖', '🌗', '🌘'];
-
-// shortcut: mean synodic month, can be off by ~1 day vs. real ephemeris; swap for an astronomy lib if exact times matter.
-export function moon(date: Date) {
-	const phase = ((((date.getTime() - REF_NEW_MOON) / DAY / SYNODIC) % 1) + 1) % 1;
-	const i = Math.round(phase * 8) % 8;
-	const daysTo = (target: number) => (((target - phase + 1) % 1) || 1) * SYNODIC;
-	return {
-		phase,
-		name: PHASES[i],
-		icon: MOONS[i],
-		illumination: (1 - Math.cos(2 * Math.PI * phase)) / 2,
-		nextFull: new Date(date.getTime() + daysTo(0.5) * DAY),
-		nextNew: new Date(date.getTime() + daysTo(0) * DAY)
-	};
+// Moon phase ids from the backend (/api/astro, Solunatus) → [Spanish label, Meteocons icon].
+export const MOON_PHASES: Record<string, [string, string]> = {
+	new_moon: ['Luna nueva', 'moon-new'],
+	waxing_crescent: ['Luna creciente', 'moon-waxing-crescent'],
+	first_quarter: ['Cuarto creciente', 'moon-first-quarter'],
+	waxing_gibbous: ['Gibosa creciente', 'moon-waxing-gibbous'],
+	full_moon: ['Luna llena', 'moon-full'],
+	waning_gibbous: ['Gibosa menguante', 'moon-waning-gibbous'],
+	last_quarter: ['Cuarto menguante', 'moon-last-quarter'],
+	waning_crescent: ['Luna menguante', 'moon-waning-crescent']
+};
+// Light from 07:00 to 18:29 system time. Keep in sync with the inline script in app.html.
+export function themeAt(d: Date): 'light' | 'dark' {
+	const m = d.getHours() * 60 + d.getMinutes();
+	return m >= 7 * 60 && m < 18 * 60 + 30 ? 'light' : 'dark';
 }
 
-export type Nowcast = { inMinutes: number; durationMinutes: number; peakMmH: number; intensity: string } | null;
+export type Nowcast = {
+	inMinutes: number;
+	durationMinutes: number;
+	peakMmH: number;
+	intensity: string;
+} | null;
 
 // Finds the next rain episode in 15-minute precipitation slots (mm per slot).
 export function nowcast(times: string[], mm: number[], now: string): Nowcast {
-	const start = Math.max(0, times.findIndex((t) => t >= now.slice(0, 16)));
+	const start = Math.max(
+		0,
+		times.findIndex((t) => t >= now.slice(0, 16))
+	);
 	const slots = mm.slice(start);
 	const first = slots.findIndex((v) => v >= 0.1);
 	if (first < 0) return null;
@@ -91,4 +115,141 @@ export function nowcast(times: string[], mm: number[], now: string): Nowcast {
 	const peakMmH = Math.max(...slots.slice(first, end)) * 4;
 	const intensity = peakMmH < 2.5 ? 'ligera' : peakMmH < 7.6 ? 'moderada' : 'fuerte';
 	return { inMinutes: first * 15, durationMinutes: (end - first) * 15, peakMmH, intensity };
+}
+
+// Notification text for rain start/end at the user's location (only within the next hour).
+export function rainAlert(nc: Nowcast): string | null {
+	if (!nc) return null;
+	if (nc.inMinutes === 0)
+		return `Está lloviendo (${nc.intensity}). Debería terminar en ~${nc.durationMinutes} min.`;
+	if (nc.inMinutes <= 60)
+		return `Lluvia ${nc.intensity} en ~${nc.inMinutes} min, durante ~${nc.durationMinutes} min.`;
+	return null;
+}
+
+export type Hourly = {
+	time: string[];
+	temperature_2m: number[];
+	apparent_temperature: number[];
+	precipitation: number[];
+	weather_code: number[];
+	wind_gusts_10m: number[];
+	uv_index: number[];
+};
+export type ExtremeAlert = { kind: string; id: string; title: string; detail: string; at: string };
+// Alert kind → Meteocons icon.
+export const ALERT_ICONS: Record<string, string> = {
+	hail: 'hail',
+	storm: 'thunderstorms',
+	rain: 'rain',
+	wind: 'wind',
+	heat: 'thermometer-warmer',
+	frost: 'thermometer-colder',
+	uv: 'uv-index-11',
+	cyclone: 'hurricane'
+};
+
+// Extreme-weather thresholds over the next `hours` of forecast, starting at index `start`.
+// Each rule reports its first hour and its worst value. Derived from the model, not an official warning.
+export function extremeAlerts(h: Hourly, start: number, hours = 24): ExtremeAlert[] {
+	const idx = [...Array(hours).keys()].map((k) => start + k).filter((i) => i < h.time.length);
+	const rule = (
+		id: string,
+		title: string,
+		hit: (i: number) => boolean,
+		detail: (worst: number) => string,
+		value: (i: number) => number,
+		pick = Math.max
+	): ExtremeAlert[] => {
+		const hits = idx.filter(hit);
+		if (!hits.length) return [];
+		const at = h.time[hits[0]];
+		return [
+			{
+				kind: id,
+				id: `${id}@${at.slice(0, 10)}`,
+				title,
+				detail: detail(pick(...hits.map(value))),
+				at
+			}
+		];
+	};
+	const code = (i: number) => h.weather_code[i];
+	const hail = rule(
+		'hail',
+		'Tormenta con granizo',
+		(i) => code(i) === 96 || code(i) === 99,
+		() => 'Posible granizo y actividad eléctrica.',
+		code
+	);
+	return [
+		...hail,
+		...(hail.length
+			? []
+			: rule(
+					'storm',
+					'Tormenta eléctrica',
+					(i) => code(i) === 95,
+					() => 'Rayos y lluvia fuerte posibles.',
+					code
+				)),
+		...rule(
+			'rain',
+			'Lluvia intensa',
+			(i) => h.precipitation[i] >= 15,
+			(v) => `Hasta ${Math.round(v)} mm en una hora.`,
+			(i) => h.precipitation[i]
+		),
+		...rule(
+			'wind',
+			'Rachas fuertes',
+			(i) => h.wind_gusts_10m[i] >= 70,
+			(v) => `Rachas de hasta ${Math.round(v)} km/h.`,
+			(i) => h.wind_gusts_10m[i]
+		),
+		...rule(
+			'heat',
+			'Calor extremo',
+			(i) => h.apparent_temperature[i] >= 40,
+			(v) => `Sensación térmica de hasta ${Math.round(v)}°C.`,
+			(i) => h.apparent_temperature[i]
+		),
+		...rule(
+			'frost',
+			'Helada',
+			(i) => h.temperature_2m[i] <= 0,
+			(v) => `Temperatura de hasta ${Math.round(v)}°C.`,
+			(i) => h.temperature_2m[i],
+			Math.min
+		),
+		...rule(
+			'uv',
+			'Radiación UV extrema',
+			(i) => h.uv_index[i] >= 11,
+			(v) => `Índice UV de hasta ${Math.round(v)}. Evita el sol al mediodía.`,
+			(i) => h.uv_index[i]
+		)
+	];
+}
+
+// Saffir-Simpson class from maximum sustained wind (km/h).
+export function cycloneClass(windKmh: number): string {
+	if (windKmh < 63) return 'Depresión tropical';
+	if (windKmh < 119) return 'Tormenta tropical';
+	const cat = [154, 178, 209, 252].filter((t) => windKmh >= t).length + 1;
+	return `Huracán categoría ${cat}`;
+}
+
+export type Storm = { name: string | null; alert: string; wind_kmh: number | null; km: number };
+export const stormAlert = (s: Storm) =>
+	`${s.wind_kmh ? cycloneClass(s.wind_kmh) : 'Ciclón tropical'} ${s.name ?? ''} a ${s.km} km de tu ubicación.`.replace(
+		/\s+/g,
+		' '
+	);
+
+// Notification text for rain detected on the ring of points around the user.
+export function nearbyAlert(points: { bearing: number; mm: number }[], km: number): string | null {
+	const wet = points.filter((p) => p.mm >= 0.1);
+	if (!wet.length) return null;
+	return `Lluvia a ${km} km al ${wet.map((p) => windDir(p.bearing)).join(', ')} de tu ubicación.`;
 }

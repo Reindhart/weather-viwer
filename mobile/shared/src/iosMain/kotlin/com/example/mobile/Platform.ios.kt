@@ -1,9 +1,12 @@
 package com.example.mobile
 
-import platform.UIKit.UIDevice
+import platform.Foundation.NSCalendar
+import platform.Foundation.NSCalendarUnitHour
+import platform.Foundation.NSCalendarUnitMinute
+import platform.Foundation.NSDate
 
-class IOSPlatform: Platform {
-    override val name: String = UIDevice.currentDevice.systemName() + " " + UIDevice.currentDevice.systemVersion
+actual fun minutesOfDay(): Int {
+    val cal = NSCalendar.currentCalendar
+    val now = NSDate()
+    return (cal.component(NSCalendarUnitHour, fromDate = now) * 60 + cal.component(NSCalendarUnitMinute, fromDate = now)).toInt()
 }
-
-actual fun getPlatform(): Platform = IOSPlatform()

@@ -1,4 +1,4 @@
-FROM rust:1.83-slim as builder
+FROM rust:1-slim-bookworm as builder
 WORKDIR /app
 COPY . .
 RUN cargo build --release

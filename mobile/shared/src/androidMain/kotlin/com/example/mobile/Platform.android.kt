@@ -1,9 +1,6 @@
 package com.example.mobile
 
-import android.os.Build
+import java.util.Calendar
 
-class AndroidPlatform : Platform {
-    override val name: String = "Android ${Build.VERSION.SDK_INT}"
-}
-
-actual fun getPlatform(): Platform = AndroidPlatform()
+// java.util.Calendar instead of java.time: minSdk 24 has no java.time without desugaring.
+actual fun minutesOfDay(): Int = Calendar.getInstance().run { get(Calendar.HOUR_OF_DAY) * 60 + get(Calendar.MINUTE) }

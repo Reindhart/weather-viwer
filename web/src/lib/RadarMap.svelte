@@ -2,83 +2,394 @@
 	import { onMount } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
+	import { Lock, Pause, Play } from '@lucide/svelte';
+	import MapLegend from './MapLegend.svelte';
+	import { RAIN_LEVELS } from './legend';
 
-	let { lat, lon }: { lat: number; lon: number } = $props();
+	let {
+		lat,
+		lon,
+		theme,
+		minutely
+	}: {
+		lat: number;
+		lon: number;
+		theme: 'light' | 'dark';
+		minutely?: { time: string[]; precipitation: number[] };
+	} = $props();
+
+	const STYLES = {
+		light: 'https://tiles.openfreemap.org/styles/liberty',
+		dark: 'https://tiles.openfreemap.org/styles/fiord'
+	};
+	// Each layer comes from the free source that does it best:
+	// rain = RainViewer (real radar, animated), clouds = NASA GIBS GOES-East (real satellite),
+	// the rest = OpenWeather Maps 1.0 (model data, proxied by the backend to hide the key).
+	const OVERLAYS = [
+		{ id: 'radar', label: 'Lluvia', source: 'RainViewer' },
+		{ id: 'satellite', label: 'Nubes (satélite)', source: 'NASA GOES' },
+		{ id: 'clouds_new', label: 'Nubes (modelo)', source: 'OpenWeather' },
+		{ id: 'temp_new', label: 'Temperatura', source: 'OpenWeather' },
+		{ id: 'wind_new', label: 'Viento', source: 'OpenWeather' },
+		{ id: 'pressure_new', label: 'Presión', source: 'OpenWeather' }
+	] as const;
+	type OverlayId = (typeof OVERLAYS)[number]['id'];
+	const OWM = ['clouds_new', 'temp_new', 'wind_new', 'pressure_new'] as const;
+	const REFRESH_MS = 5 * 60_000;
 
 	let container: HTMLDivElement;
-	let frames = $state<{ time: number; id: string }[]>([]);
+	let map = $state<maplibregl.Map>();
+	let styleReady = $state(0); // bumps on every (re)loaded style so effects re-apply
+	let frames = $state<{ time: number; path: string }[]>([]);
+	let host = '';
 	let current = $state(0);
-	let playing = $state(true);
-	let mapRef: maplibregl.Map | undefined;
-
-	$effect(() => {
-		const i = current;
-		frames.forEach((f, j) => mapRef?.setPaintProperty(f.id, 'raster-opacity', i === j ? 0.75 : 0));
+	let mode = $state<'live' | 'history' | 'forecast'>('live');
+	let playing = $state(false);
+	let speed = $state<1 | 2>(1);
+	let range = $state<1 | 2>(2); // hours of history
+	let now = $state(Date.now());
+	let owmDown = $state(false);
+	let active = $state<Record<OverlayId, boolean>>({
+		radar: true,
+		satellite: true,
+		clouds_new: false,
+		temp_new: false,
+		wind_new: false,
+		pressure_new: false
 	});
 
+	const last = $derived(frames.length - 1);
+	// 10-minute frames: 1 h = 7 frames (incl. now), 2 h = all 13.
+	const first = $derived(Math.max(0, frames.length - (range === 1 ? 7 : 13)));
+	const fmt = (ms: number) =>
+		new Date(ms).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+
+	function addOverlays(m: maplibregl.Map) {
+		// Bottom to top: satellite, model layers, radar.
+		m.addSource('satellite', {
+			type: 'raster',
+			tiles: [
+				'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_GeoColor/default/default/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png'
+			],
+			tileSize: 256,
+			maxzoom: 7,
+			attribution: 'NASA GIBS / NOAA GOES'
+		});
+		m.addLayer({
+			id: 'satellite',
+			type: 'raster',
+			source: 'satellite',
+			paint: { 'raster-opacity': 0.55 }
+		});
+		for (const id of OWM) {
+			m.addSource(id, {
+				type: 'raster',
+				tiles: [`${location.origin}/api/tiles/${id}/{z}/{x}/{y}.png`],
+				tileSize: 256,
+				maxzoom: 12,
+				attribution: 'OpenWeather'
+			});
+			m.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 0.7 } });
+		}
+		addRadar(m);
+	}
+
+	function addRadar(m: maplibregl.Map) {
+		for (const f of frames) {
+			const id = `radar-${f.time}`;
+			if (m.getSource(id)) continue;
+			// RainViewer free tier: color scheme 2 only, max zoom 7 (MapLibre overzooms above that).
+			m.addSource(id, {
+				type: 'raster',
+				tiles: [`${host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`],
+				tileSize: 256,
+				maxzoom: 7,
+				attribution: 'RainViewer'
+			});
+			m.addLayer({
+				id,
+				type: 'raster',
+				source: id,
+				paint: { 'raster-opacity': 0, 'raster-fade-duration': 0 }
+			});
+		}
+		styleReady++;
+	}
+
+	async function loadFrames(m: maplibregl.Map, styleLoaded: () => boolean) {
+		const data = await (await fetch('https://api.rainviewer.com/public/weather-maps.json')).json();
+		const fresh: { time: number; path: string }[] = data.radar.past; // free tier: past ~2 h only, nowcast comes back empty
+		if (fresh.at(-1)?.time === frames.at(-1)?.time) return;
+		// Drop frames that fell out of the 2 h window.
+		for (const f of frames) {
+			const id = `radar-${f.time}`;
+			if (!fresh.some((n) => n.time === f.time) && m.getLayer(id)) {
+				m.removeLayer(id);
+				m.removeSource(id);
+			}
+		}
+		host = data.host;
+		frames = fresh;
+		if (mode !== 'history') current = fresh.length - 1;
+		if (styleLoaded()) addRadar(m);
+	}
+
 	onMount(() => {
-		const map = new maplibregl.Map({
+		appliedTheme = theme;
+		const m = new maplibregl.Map({
 			container,
-			style: 'https://tiles.openfreemap.org/styles/dark',
+			style: STYLES[theme],
 			center: [lon, lat],
 			zoom: 6,
 			attributionControl: { compact: true }
 		});
-		new maplibregl.Marker({ color: '#f59e0b' }).setLngLat([lon, lat]).addTo(map);
+		new maplibregl.Marker({ color: '#f59e0b' }).setLngLat([lon, lat]).addTo(m);
+		// Compact attribution opens expanded by default and covers the legend on phones; start collapsed.
+		m.once('load', () =>
+			container
+				.querySelector('.maplibregl-ctrl-attrib')
+				?.classList.remove('maplibregl-compact-show')
+		);
 		// The container can be display:none (mobile tab), so resize when it becomes visible.
-		const ro = new ResizeObserver(() => map.resize());
+		const ro = new ResizeObserver(() => m.resize());
 		ro.observe(container);
 
-		map.on('load', async () => {
-			const res = await fetch('https://api.rainviewer.com/public/weather-maps.json');
-			const data: { host: string; radar: { past: { time: number; path: string }[]; nowcast?: { time: number; path: string }[] } } =
-				await res.json();
-			const all = [...data.radar.past, ...(data.radar.nowcast ?? [])];
-			for (const f of all) {
-				const id = `radar-${f.time}`;
-				// RainViewer free tier: color scheme 2, max zoom 7 (MapLibre overzooms above that).
-				map.addSource(id, { type: 'raster', tiles: [`${data.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`], tileSize: 256, maxzoom: 7 });
-				map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 0, 'raster-fade-duration': 0 } });
-			}
-			frames = all.map((f) => ({ time: f.time, id: `radar-${f.time}` }));
-			current = data.radar.past.length - 1;
+		// Fires on the first style and on every setStyle (theme change), which drops custom layers.
+		let styleLoaded = false;
+		m.on('style.load', () => {
+			styleLoaded = true;
+			addOverlays(m);
 		});
+		loadFrames(m, () => styleLoaded);
+		// One probe tells whether the OpenWeather key works, instead of a wall of tile errors.
+		fetch('/api/tiles/clouds_new/0/0/0.png').then(
+			(r) => (owmDown = !r.ok),
+			() => (owmDown = true)
+		);
 
-		const timer = setInterval(() => {
-			if (playing && frames.length) current = (current + 1) % frames.length;
-		}, 700);
-		mapRef = map;
-
+		const refresh = setInterval(() => loadFrames(m, () => styleLoaded), REFRESH_MS);
+		const clock = setInterval(() => (now = Date.now()), 30_000);
+		map = m;
 		return () => {
-			clearInterval(timer);
+			clearInterval(refresh);
+			clearInterval(clock);
 			ro.disconnect();
-			map.remove();
+			m.remove();
 		};
 	});
 
-	const label = $derived(
-		frames[current] ? new Date(frames[current].time * 1000).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }) : '—'
+	// History playback loop.
+	$effect(() => {
+		if (!playing) return;
+		const t = setInterval(() => (current = current >= last ? first : current + 1), 700 / speed);
+		return () => clearInterval(t);
+	});
+
+	let appliedTheme: string | undefined;
+	$effect(() => {
+		if (map && theme !== appliedTheme) {
+			appliedTheme = theme;
+			map.setStyle(STYLES[theme]);
+		}
+	});
+
+	$effect(() => {
+		void styleReady;
+		if (!map) return;
+		for (const id of ['satellite', ...OWM] as const) {
+			if (map.getLayer(id))
+				map.setLayoutProperty(
+					id,
+					'visibility',
+					active[id] && !(owmDown && id !== 'satellite') ? 'visible' : 'none'
+				);
+		}
+		frames.forEach((f, j) => {
+			const id = `radar-${f.time}`;
+			if (map!.getLayer(id))
+				map!.setPaintProperty(id, 'raster-opacity', active.radar && j === current ? 0.8 : 0);
+		});
+	});
+
+	function goLive() {
+		mode = 'live';
+		playing = false;
+		current = last;
+	}
+	function togglePlay() {
+		mode = 'history';
+		playing = !playing;
+		if (playing && current >= last) current = first;
+	}
+
+	// Model precipitation at the user's point for the next 3 h (15-min slots), shown in forecast mode.
+	const bars = $derived(
+		(minutely?.time ?? []).slice(0, 12).map((t, i) => {
+			const mmh = minutely!.precipitation[i] * 4;
+			const level = mmh >= 50 ? 4 : mmh >= 10 ? 3 : mmh >= 2.5 ? 2 : mmh >= 0.5 ? 1 : 0;
+			return {
+				time: t.slice(11, 16),
+				mmh,
+				h: Math.min(100, (Math.log10(1 + mmh) / Math.log10(51)) * 100),
+				color: RAIN_LEVELS[level].color
+			};
+		})
 	);
-	const isForecast = $derived(frames[current] && frames[current].time * 1000 > Date.now());
+	const owmActive = $derived(OWM.filter((id) => active[id] && !owmDown));
+	const label = $derived(frames[current] ? fmt(frames[current].time * 1000) : '—');
+	const chip = 'rounded-full px-2.5 py-1 text-xs transition';
+	const on = 'bg-amber-400 font-medium text-slate-900';
+	const off = 'bg-fg/10 hover:bg-fg/20';
 </script>
 
-<div class="relative h-full min-h-80 overflow-hidden rounded-2xl">
-	<div bind:this={container} class="h-full w-full"></div>
-	<div class="absolute top-2 right-2 left-2 flex items-center gap-3 rounded-xl bg-slate-900/80 px-3 py-2 text-sm backdrop-blur">
-		<button
-			class="grid size-8 place-items-center rounded-full bg-white/15 hover:bg-white/25"
-			onclick={() => (playing = !playing)}
-			aria-label={playing ? 'Pausar animación' : 'Reproducir animación'}>{playing ? '⏸' : '▶'}</button
+<div class="flex h-full min-h-96 flex-col overflow-hidden rounded-2xl border border-fg/10">
+	<div class="relative min-h-0 flex-1">
+		<div bind:this={container} class="h-full w-full"></div>
+
+		<div
+			class="absolute top-2 right-2 left-2 flex flex-wrap gap-1.5"
+			role="group"
+			aria-label="Capas del mapa"
 		>
-		<input
-			type="range"
-			min="0"
-			max={Math.max(frames.length - 1, 0)}
-			bind:value={current}
-			oninput={() => (playing = false)}
-			class="flex-1 accent-amber-400"
-			aria-label="Fotograma del radar"
-		/>
-		<span class="w-24 text-right tabular-nums">{label}{isForecast ? ' (prev.)' : ''}</span>
+			{#each OVERLAYS as o (o.id)}
+				{@const disabled = owmDown && o.source === 'OpenWeather'}
+				<button
+					aria-pressed={active[o.id]}
+					{disabled}
+					title="{o.source}{disabled ? ' — no disponible (revisa OPENWEATHER_API_KEY)' : ''}"
+					onclick={() => (active[o.id] = !active[o.id])}
+					class="rounded-full px-3 py-1 text-xs shadow backdrop-blur transition disabled:cursor-not-allowed disabled:opacity-40 {active[
+						o.id
+					]
+						? on
+						: 'bg-surface/85 text-fg hover:bg-surface'}"
+				>
+					{o.label}
+				</button>
+			{/each}
+		</div>
+
+		<MapLegend radar={active.radar} owm={owmActive} />
 	</div>
+
+	{#if active.radar}
+		<div class="space-y-2 bg-surface/90 px-3 py-2.5 text-fg backdrop-blur">
+			<div class="flex flex-wrap items-center gap-1.5">
+				<button
+					class="grid size-8 place-items-center rounded-full bg-fg/10 hover:bg-fg/20"
+					onclick={togglePlay}
+					aria-label={playing ? 'Pausar animación' : 'Reproducir historial'}
+				>
+					{#if playing}<Pause size={16} />{:else}<Play size={16} />{/if}
+				</button>
+				<div class="flex gap-1" role="group" aria-label="Rango del historial">
+					{#each [1, 2] as const as h (h)}
+						<button
+							class="{chip} {range === h ? on : off}"
+							aria-pressed={range === h}
+							onclick={() => (range = h)}
+						>
+							{h} h
+						</button>
+					{/each}
+				</div>
+				<button
+					class="{chip} {off}"
+					onclick={() => (speed = speed === 1 ? 2 : 1)}
+					aria-label="Velocidad de reproducción"
+				>
+					{speed}x
+				</button>
+				<span class="flex-1"></span>
+				<button
+					class="{chip} flex items-center gap-1 {mode === 'live'
+						? 'bg-red-600 font-semibold text-white'
+						: off}"
+					aria-pressed={mode === 'live'}
+					onclick={goLive}
+				>
+					<span
+						class="size-1.5 rounded-full {mode === 'live'
+							? 'animate-pulse bg-white'
+							: 'bg-red-500'}"
+					></span>EN VIVO
+				</button>
+				<button
+					class="{chip} {mode === 'forecast' ? on : off}"
+					aria-pressed={mode === 'forecast'}
+					onclick={() => {
+						mode = mode === 'forecast' ? 'live' : 'forecast';
+						playing = false;
+						current = last;
+					}}
+				>
+					Predicción
+				</button>
+			</div>
+
+			<div class="flex items-end gap-2">
+				<div class="flex-3">
+					<p class="mb-1 text-center text-sm font-medium tabular-nums">
+						{mode === 'forecast' ? 'Pronóstico en tu ubicación' : label}
+					</p>
+					<input
+						type="range"
+						min={first}
+						max={Math.max(last, 0)}
+						bind:value={current}
+						oninput={() => {
+							mode = current === last ? 'live' : 'history';
+							playing = false;
+						}}
+						class="w-full accent-amber-400"
+						aria-label="Fotograma del radar"
+					/>
+				</div>
+				<!-- System-clock marker between the past (radar) and the future (forecast). -->
+				<div class="flex flex-col items-center self-stretch" title="Hora actual del sistema">
+					<span class="text-[10px] font-semibold text-red-500">Ahora</span>
+					<span class="w-0.5 flex-1 rounded bg-red-500"></span>
+				</div>
+				<button
+					class="relative flex h-12 flex-[1.4] items-end gap-px overflow-hidden rounded-lg bg-fg/5 px-1 pb-1"
+					onclick={() => {
+						mode = 'forecast';
+						playing = false;
+						current = last;
+					}}
+					title="Predicción: el radar futuro es de pago en RainViewer; se muestra el modelo de Open-Meteo para tu ubicación"
+					aria-label="Ver predicción de las próximas 3 horas"
+				>
+					{#if mode === 'forecast'}
+						{#each bars as b (b.time)}
+							<span
+								class="flex-1 rounded-t-sm"
+								style:height="{Math.max(b.h, 4)}%"
+								style:background={b.mmh > 0 ? b.color : 'currentColor'}
+								style:opacity={b.mmh > 0 ? 1 : 0.15}
+								title="{b.time} · {b.mmh.toFixed(1)} mm/h"
+							></span>
+						{/each}
+					{:else}
+						<span class="absolute inset-0 grid place-items-center text-fg/40">
+							<Lock size={16} />
+						</span>
+					{/if}
+				</button>
+			</div>
+			<div class="flex justify-between text-[10px] text-fg/50 tabular-nums">
+				<span>−{range} h</span>
+				<span>{fmt(now)}</span>
+				<span>+3 h</span>
+			</div>
+			{#if mode === 'forecast'}
+				<p class="text-[11px] text-fg/60">
+					{bars.some((b) => b.mmh > 0)
+						? 'Lluvia prevista en tu ubicación (modelo Open-Meteo, cada 15 min).'
+						: 'Sin lluvia prevista en tu ubicación las próximas 3 h.'}
+					El radar futuro es de pago en RainViewer.
+				</p>
+			{/if}
+		</div>
+	{/if}
 </div>

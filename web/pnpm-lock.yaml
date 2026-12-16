@@ -8,6 +8,12 @@ importers:
 
   .:
     dependencies:
+      '@bybas/weather-icons':
+        specifier: ^2.0.0
+        version: 2.0.0
+      '@lucide/svelte':
+        specifier: ^1.92.0
+        version: 1.92.0(svelte@5.61.0(@typescript-eslint/types@8.75.0))
       maplibre-gl:
         specifier: ^6.22.0
         version: 6.22.0
@@ -74,6 +80,9 @@ importers:
         version: 8.4.2(@types/node@24.19.5)(jiti@2.7.0)
 
 packages:
+
+  '@bybas/weather-icons@2.0.0':
+    resolution: {integrity: sha512-sUcp8kbQZYoYgTpHkQ1vrxKVSHdc4SxzXLuluVZYa5u8Nqq/GhDYOtWrWLqgN/GhwsZ74dja8TlMvyTll4yl0Q==}
 
   '@cacheable/memory@2.2.0':
     resolution: {integrity: sha512-CTLKqLItRCEixEAewD3/j9DB3/o96gpTPD4eJ1v+DGOlxZRZncRQkGYqqnAGCscYd6RNeXfGeiuCphsPtqyIfQ==}
@@ -167,6 +176,11 @@ packages:
 
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
+
+  '@lucide/svelte@1.92.0':
+    resolution: {integrity: sha512-dcz3GF3CRZ16nEGV4wp8XwZNvoJLr8ccqKu3+XSn2DlYbWU6AL7C1CfCGfz9txtKX/REC9D+M5fBby5piY/Big==}
+    peerDependencies:
+      svelte: ^5
 
   '@mapbox/jsonlint-lines-primitives@2.0.3':
     resolution: {integrity: sha512-0SElaV0uMxEnxzBhhX9WTuPyUeMsAN/SS0i16tjuba4/mio63MG9khjC1a0JAiPGXAwvwm4UfHJURCN7nyudQg==}
@@ -1282,6 +1296,8 @@ packages:
 
 snapshots:
 
+  '@bybas/weather-icons@2.0.0': {}
+
   '@cacheable/memory@2.2.0':
     dependencies:
       '@cacheable/utils': 2.5.0
@@ -1372,6 +1388,10 @@ snapshots:
       keyv: 5.6.0
 
   '@keyv/serialize@1.1.1': {}
+
+  '@lucide/svelte@1.92.0(svelte@5.61.0(@typescript-eslint/types@8.75.0))':
+    dependencies:
+      svelte: 5.61.0(@typescript-eslint/types@8.75.0)
 
   '@mapbox/jsonlint-lines-primitives@2.0.3': {}
 

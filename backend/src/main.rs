@@ -1,11 +1,20 @@
 use axum::{
     Json, Router,
-    extract::{Query, State},
-    http::StatusCode,
+    extract::{Path, Query, State},
+    http::{StatusCode, header},
+    response::IntoResponse,
     routing::get,
 };
+use redis::{AsyncCommands, aio::ConnectionManager};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+#[derive(Clone)]
+struct AppState {
+    http: reqwest::Client,
+    redis: Option<ConnectionManager>,
+    owm_key: Option<String>,
+}
 
 #[derive(Deserialize)]
 struct Coords {
@@ -13,27 +22,83 @@ struct Coords {
     lon: f64,
 }
 
+type ApiError = (StatusCode, String);
+
 const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
 const AIR_URL: &str = "https://air-quality-api.open-meteo.com/v1/air-quality";
+const GEOCODE_URL: &str = "https://nominatim.openstreetmap.org/reverse";
 
 const CURRENT: &str = "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,dew_point_2m,uv_index";
-const HOURLY: &str = "temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,visibility,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,dew_point_2m,is_day";
-const DAILY: &str = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,daylight_duration,uv_index_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant";
+const HOURLY: &str = "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,visibility,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,dew_point_2m,is_day";
+const DAILY: &str = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,daylight_duration,uv_index_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,relative_humidity_2m_mean";
 const MINUTELY: &str = "precipitation,weather_code";
-const AIR_CURRENT: &str = "us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,carbon_monoxide,sulphur_dioxide";
+const AIR_CURRENT: &str =
+    "us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,carbon_monoxide,sulphur_dioxide";
 
-async fn fetch(client: &reqwest::Client, url: &str, query: &[(&str, String)]) -> Result<Value, reqwest::Error> {
-    client.get(url).query(query).send().await?.error_for_status()?.json().await
+// OpenWeather free "Weather Maps 1.0" layers. Rain comes from RainViewer (real radar), so precipitation_new is not offered.
+const OWM_LAYERS: [&str; 4] = ["clouds_new", "temp_new", "wind_new", "pressure_new"];
+const WEATHER_TTL: u64 = 600;
+const TILE_TTL: u64 = 900;
+
+async fn cache_get(state: &AppState, key: &str) -> Option<Vec<u8>> {
+    let mut con = state.redis.clone()?;
+    con.get(key)
+        .await
+        .inspect_err(|e| tracing::warn!("redis get: {e}"))
+        .ok()
+        .flatten()
 }
 
-// shortcut: passes Open-Meteo JSON through as-is, no Redis cache yet; add own DTOs + cache before the native clients consume it.
+async fn cache_set(state: &AppState, key: &str, value: &[u8], ttl: u64) {
+    if let Some(mut con) = state.redis.clone() {
+        let _: Result<(), _> = con
+            .set_ex(key, value, ttl)
+            .await
+            .inspect_err(|e| tracing::warn!("redis set: {e}"));
+    }
+}
+
+async fn fetch_json(
+    http: &reqwest::Client,
+    url: &str,
+    query: &[(&str, String)],
+) -> Result<Value, reqwest::Error> {
+    http.get(url)
+        .query(query)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await
+}
+
+// "Colonia, Ciudad" from an OSM address, e.g. "Los Belenes, Zapopan".
+fn place_name(geo: &Value) -> Option<String> {
+    let a = &geo["address"];
+    let pick = |keys: &[&str]| keys.iter().find_map(|k| a[*k].as_str());
+    let local = pick(&["neighbourhood", "suburb", "quarter", "village", "town"]);
+    let city = pick(&["city", "town", "municipality", "state"]);
+    match (local, city) {
+        (Some(l), Some(c)) if l != c => Some(format!("{l}, {c}")),
+        (l, c) => l.or(c).map(str::to_string),
+    }
+}
+
+// shortcut: passes Open-Meteo JSON through as-is; define own DTOs before the native clients consume it.
 async fn weather(
-    State(client): State<reqwest::Client>,
+    State(state): State<AppState>,
     Query(Coords { lat, lon }): Query<Coords>,
-) -> Result<Json<Value>, (StatusCode, String)> {
+) -> Result<impl IntoResponse, ApiError> {
     if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
         return Err((StatusCode::BAD_REQUEST, "lat/lon fuera de rango".into()));
     }
+    // ~1 km grid: nearby users share the cache entry.
+    let (lat, lon) = ((lat * 100.0).round() / 100.0, (lon * 100.0).round() / 100.0);
+    let key = format!("weather:{lat}:{lon}");
+    if let Some(hit) = cache_get(&state, &key).await {
+        return Ok(([(header::CONTENT_TYPE, "application/json")], hit));
+    }
+
     let base = [
         ("latitude", lat.to_string()),
         ("longitude", lon.to_string()),
@@ -50,15 +115,339 @@ async fn weather(
     ]);
     let mut air_q = base.to_vec();
     air_q.push(("current", AIR_CURRENT.to_string()));
+    let geo_q = [
+        ("lat", lat.to_string()),
+        ("lon", lon.to_string()),
+        ("format", "jsonv2".to_string()),
+        ("zoom", "16".to_string()),
+        ("accept-language", "es".to_string()),
+    ];
 
-    let (forecast, air) = tokio::join!(fetch(&client, FORECAST_URL, &forecast_q), fetch(&client, AIR_URL, &air_q));
+    let (forecast, air, geo) = tokio::join!(
+        fetch_json(&state.http, FORECAST_URL, &forecast_q),
+        fetch_json(&state.http, AIR_URL, &air_q),
+        fetch_json(&state.http, GEOCODE_URL, &geo_q),
+    );
     let forecast = forecast.map_err(|e| {
         tracing::error!("open-meteo forecast: {e}");
-        (StatusCode::BAD_GATEWAY, "proveedor de pronóstico no disponible".into())
+        (
+            StatusCode::BAD_GATEWAY,
+            "proveedor de pronóstico no disponible".to_string(),
+        )
     })?;
-    // Air quality is optional: the page still works without it.
-    let air = air.inspect_err(|e| tracing::warn!("open-meteo air: {e}")).ok();
-    Ok(Json(json!({ "forecast": forecast, "air_quality": air })))
+    // Air quality and place name are optional: the page still works without them.
+    let air = air
+        .inspect_err(|e| tracing::warn!("open-meteo air: {e}"))
+        .ok();
+    let place = geo
+        .inspect_err(|e| tracing::warn!("nominatim: {e}"))
+        .ok()
+        .as_ref()
+        .and_then(place_name);
+
+    let body =
+        serde_json::to_vec(&json!({ "forecast": forecast, "air_quality": air, "place": place }))
+            .unwrap();
+    cache_set(&state, &key, &body, WEATHER_TTL).await;
+    Ok(([(header::CONTENT_TYPE, "application/json")], body))
+}
+
+// Proxies OpenWeather tiles so the API key never reaches the browser, and caches them to stay inside the free quota.
+async fn owm_tile(
+    State(state): State<AppState>,
+    Path((layer, z, x, y)): Path<(String, u32, u32, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let y: u32 = y
+        .trim_end_matches(".png")
+        .parse()
+        .map_err(|_| (StatusCode::BAD_REQUEST, "y inválido".to_string()))?;
+    if !OWM_LAYERS.contains(&layer.as_str()) || z > 12 || x >= 1 << z || y >= 1 << z {
+        return Err((StatusCode::BAD_REQUEST, "tile inválido".into()));
+    }
+    let key = format!("owm:{layer}:{z}:{x}:{y}");
+    let png = match cache_get(&state, &key).await {
+        Some(hit) => hit,
+        None => {
+            let appid = state.owm_key.as_deref().ok_or((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "OPENWEATHER_API_KEY no configurada".to_string(),
+            ))?;
+            let url = format!("https://tile.openweathermap.org/map/{layer}/{z}/{x}/{y}.png");
+            let res = state
+                .http
+                .get(url)
+                .query(&[("appid", appid)])
+                .send()
+                .await
+                .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+            if !res.status().is_success() {
+                tracing::warn!("openweather tile {}: {}", res.status(), key);
+                return Err((
+                    StatusCode::BAD_GATEWAY,
+                    format!("openweather {}", res.status()),
+                ));
+            }
+            let bytes = res
+                .bytes()
+                .await
+                .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?
+                .to_vec();
+            cache_set(&state, &key, &bytes, TILE_TTL).await;
+            bytes
+        }
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=900"),
+        ],
+        png,
+    ))
+}
+
+#[derive(Deserialize)]
+struct NearbyQuery {
+    lat: f64,
+    lon: f64,
+    km: u32,
+}
+
+// Point at `km` from (lat, lon) along `bearing` degrees (spherical Earth).
+fn destination(lat: f64, lon: f64, bearing: f64, km: f64) -> (f64, f64) {
+    let (lat1, lon1, brg, d) = (
+        lat.to_radians(),
+        lon.to_radians(),
+        bearing.to_radians(),
+        km / 6371.0,
+    );
+    let lat2 = (lat1.sin() * d.cos() + lat1.cos() * d.sin() * brg.cos()).asin();
+    let lon2 = lon1 + (brg.sin() * d.sin() * lat1.cos()).atan2(d.cos() - lat1.sin() * lat2.sin());
+    (
+        (lat2.to_degrees() * 100.0).round() / 100.0,
+        (lon2.to_degrees() * 100.0).round() / 100.0,
+    )
+}
+
+// Current precipitation on a ring of 8 points around the user, for "rain within radius" alerts.
+async fn nearby(
+    State(state): State<AppState>,
+    Query(NearbyQuery { lat, lon, km }): Query<NearbyQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    if !(-90.0..=90.0).contains(&lat)
+        || !(-180.0..=180.0).contains(&lon)
+        || ![10, 25, 50].contains(&km)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "parámetros inválidos (km: 10, 25 o 50)".into(),
+        ));
+    }
+    let (lat, lon) = ((lat * 100.0).round() / 100.0, (lon * 100.0).round() / 100.0);
+    let key = format!("nearby:{lat}:{lon}:{km}");
+    if let Some(hit) = cache_get(&state, &key).await {
+        return Ok(([(header::CONTENT_TYPE, "application/json")], hit));
+    }
+    let bearings: Vec<f64> = (0..8).map(|i| i as f64 * 45.0).collect();
+    let points: Vec<(f64, f64)> = bearings
+        .iter()
+        .map(|b| destination(lat, lon, *b, km as f64))
+        .collect();
+    let join = |f: fn(&(f64, f64)) -> f64| {
+        points
+            .iter()
+            .map(|p| f(p).to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let q = [
+        ("latitude", join(|p| p.0)),
+        ("longitude", join(|p| p.1)),
+        ("current", "precipitation".to_string()),
+    ];
+    let res = fetch_json(&state.http, FORECAST_URL, &q)
+        .await
+        .map_err(|e| {
+            tracing::error!("open-meteo nearby: {e}");
+            (
+                StatusCode::BAD_GATEWAY,
+                "proveedor no disponible".to_string(),
+            )
+        })?;
+    // Multi-location requests return an array, one entry per point, in order.
+    let mm: Vec<f64> = res
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|r| r["current"]["precipitation"].as_f64().unwrap_or(0.0))
+                .collect()
+        })
+        .unwrap_or_default();
+    let body = serde_json::to_vec(&json!({
+        "km": km,
+        "points": bearings.iter().zip(mm).map(|(b, mm)| json!({ "bearing": b, "mm": mm })).collect::<Vec<_>>()
+    }))
+    .unwrap();
+    cache_set(&state, &key, &body, WEATHER_TTL).await;
+    Ok(([(header::CONTENT_TYPE, "application/json")], body))
+}
+
+// Great-circle distance in km (spherical Earth).
+fn distance_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
+    let (dp, dl) = ((lat2 - lat1).to_radians(), (lon2 - lon1).to_radians());
+    let a = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
+    2.0 * 6371.0 * a.sqrt().asin()
+}
+
+const GDACS_TC_URL: &str =
+    "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=TC";
+const STORMS_TTL: u64 = 1800;
+const STORM_RADIUS_KM: f64 = 1000.0;
+
+// Active tropical cyclones (GDACS: UN/EU, global, no key) within STORM_RADIUS_KM, nearest first.
+async fn storms(
+    State(state): State<AppState>,
+    Query(Coords { lat, lon }): Query<Coords>,
+) -> Result<Json<Value>, ApiError> {
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+        return Err((StatusCode::BAD_REQUEST, "lat/lon fuera de rango".into()));
+    }
+    // One global list shared by every user; only the distance filter is per request.
+    let key = "storms:gdacs";
+    let list: Value = match cache_get(&state, key)
+        .await
+        .and_then(|b| serde_json::from_slice(&b).ok())
+    {
+        Some(hit) => hit,
+        None => {
+            let res = fetch_json(&state.http, GDACS_TC_URL, &[])
+                .await
+                .map_err(|e| {
+                    tracing::warn!("gdacs: {e}");
+                    (
+                        StatusCode::BAD_GATEWAY,
+                        "proveedor de ciclones no disponible".to_string(),
+                    )
+                })?;
+            cache_set(&state, key, &serde_json::to_vec(&res).unwrap(), STORMS_TTL).await;
+            res
+        }
+    };
+    Ok(Json(
+        json!({ "radius_km": STORM_RADIUS_KM, "storms": near_storms(&list, lat, lon) }),
+    ))
+}
+
+// Current GDACS cyclones within STORM_RADIUS_KM of (lat, lon), nearest first.
+fn near_storms(list: &Value, lat: f64, lon: f64) -> Vec<Value> {
+    let mut near: Vec<Value> = list["features"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| f["properties"]["iscurrent"] == "true")
+        .filter_map(|f| {
+            let c = f["geometry"]["coordinates"].as_array()?;
+            let km = distance_km(lat, lon, c.get(1)?.as_f64()?, c.first()?.as_f64()?);
+            let p = &f["properties"];
+            // "BERTRAND-27" -> "BERTRAND" (GDACS appends the year).
+            let name = p["eventname"].as_str().map(|n| n.rsplit_once('-').map_or(n, |(a, _)| a));
+            (km <= STORM_RADIUS_KM).then(|| {
+                json!({ "name": name, "alert": p["alertlevel"], "wind_kmh": p["severitydata"]["severity"].as_f64().map(f64::round), "km": km.round() })
+            })
+        })
+        .collect();
+    near.sort_by(|a, b| a["km"].as_f64().partial_cmp(&b["km"].as_f64()).unwrap());
+    near
+}
+
+#[derive(Deserialize)]
+struct AstroQuery {
+    lat: f64,
+    lon: f64,
+    tz: String,
+    date: Option<String>,
+}
+
+// "Waxing Crescent" -> "waxing_crescent": stable ids the clients map to their own labels and icons.
+fn phase_id(phase_angle: f64) -> String {
+    solunatus::phase_name(phase_angle)
+        .to_lowercase()
+        .replace(' ', "_")
+}
+
+// Sun and moon for one local day (Solunatus: NOAA solar + Meeus lunar algorithms, ±1-2 min vs USNO).
+async fn astro(Query(q): Query<AstroQuery>) -> Result<Json<Value>, ApiError> {
+    use chrono::{Duration, NaiveDate, TimeZone, Utc};
+    use solunatus::{LunarEvent, LunarPhaseType, SolarEvent};
+
+    let bad = |msg: &str| (StatusCode::BAD_REQUEST, msg.to_string());
+    let loc = solunatus::Location::new(q.lat, q.lon).map_err(|e| bad(&e))?;
+    let tz: chrono_tz::Tz = q.tz.parse().map_err(|_| bad("zona horaria inválida"))?;
+    let now = Utc::now().with_timezone(&tz);
+    let date = match &q.date {
+        Some(d) => NaiveDate::parse_from_str(d, "%Y-%m-%d")
+            .map_err(|_| bad("fecha inválida (YYYY-MM-DD)"))?,
+        None => now.date_naive(),
+    };
+    if (date - now.date_naive()).num_days().abs() > 400 {
+        return Err(bad("fecha fuera de rango (±400 días)"));
+    }
+    // Noon is never skipped or repeated by DST changes, so it always exists in the local day.
+    let noon = tz
+        .from_local_datetime(&date.and_hms_opt(12, 0, 0).unwrap())
+        .single()
+        .ok_or_else(|| bad("fecha inválida"))?;
+    let midnight = tz
+        .from_local_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
+        .earliest()
+        .unwrap_or(noon - Duration::hours(12));
+    let hhmm =
+        |d: Option<chrono::DateTime<chrono_tz::Tz>>| d.map(|d| d.format("%H:%M").to_string());
+
+    let curve: Vec<Value> = (0..=96)
+        .map(|i| {
+            let t = midnight + Duration::minutes(i * 15);
+            json!({ "min": i * 15, "sun": solunatus::solar_position(&loc, &t).altitude, "moon": solunatus::lunar_position(&loc, &t).altitude })
+        })
+        .collect();
+    let moon = solunatus::lunar_position(&loc, &noon);
+    let next = |kind: LunarPhaseType| {
+        solunatus::astro::moon::lunar_phases_near(&noon)
+            .into_iter()
+            .find(|p| p.phase_type == kind && p.datetime > noon.with_timezone(&Utc))
+            .map(|p| p.datetime.with_timezone(&tz).date_naive().to_string())
+    };
+
+    Ok(Json(json!({
+        "date": date.to_string(),
+        "sunrise": hhmm(solunatus::solar_event_time(&loc, &noon, SolarEvent::Sunrise)),
+        "sunset": hhmm(solunatus::solar_event_time(&loc, &noon, SolarEvent::Sunset)),
+        "moonrise": hhmm(solunatus::lunar_event_time(&loc, &noon, LunarEvent::Moonrise)),
+        "moonset": hhmm(solunatus::lunar_event_time(&loc, &noon, LunarEvent::Moonset)),
+        // Current altitudes; now_min places the marker on today's curve (null for other days).
+        "now": {
+            "min": (date == now.date_naive()).then(|| (now - midnight).num_minutes()),
+            "sun_altitude": solunatus::solar_position(&loc, &now).altitude,
+            "moon_altitude": solunatus::lunar_position(&loc, &now).altitude,
+        },
+        "moon": { "phase": phase_id(moon.phase_angle), "illumination": moon.illumination, "phase_angle": moon.phase_angle },
+        "next_full": next(LunarPhaseType::FullMoon),
+        "next_new": next(LunarPhaseType::NewMoon),
+        "curve": curve,
+    })))
+}
+
+async fn connect_redis(url: &str) -> Option<ConnectionManager> {
+    let client = redis::Client::open(url)
+        .inspect_err(|e| tracing::warn!("redis url: {e}"))
+        .ok()?;
+    let con = client
+        .get_connection_manager()
+        .await
+        .inspect_err(|e| tracing::warn!("redis sin conexión, se sigue sin caché: {e}"))
+        .ok()?;
+    tracing::info!("redis conectado");
+    Some(con)
 }
 
 #[tokio::main]
@@ -66,12 +455,103 @@ async fn main() {
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt::init();
 
+    let prefix = if std::env::var("APP_ENV").as_deref() == Ok("production") {
+        "PROD"
+    } else {
+        "DEV"
+    };
+    let redis = match std::env::var(format!("{prefix}_REDIS_URL")) {
+        Ok(url) if !url.trim().is_empty() => connect_redis(url.trim()).await,
+        _ => None,
+    };
+    let owm_key = std::env::var("OPENWEATHER_API_KEY")
+        .ok()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty());
+    if owm_key.is_none() {
+        tracing::warn!(
+            "OPENWEATHER_API_KEY vacía: las capas de OpenWeather no estarán disponibles"
+        );
+    }
+
+    let state = AppState {
+        // Nominatim's usage policy requires an identifying User-Agent.
+        http: reqwest::Client::builder()
+            .user_agent("weather-viewer/0.1")
+            .build()
+            .unwrap(),
+        redis,
+        owm_key,
+    };
     let app = Router::new()
         .route("/api/weather", get(weather))
-        .with_state(reqwest::Client::new());
+        .route("/api/tiles/{layer}/{z}/{x}/{y}", get(owm_tile))
+        .route("/api/nearby", get(nearby))
+        .route("/api/astro", get(astro))
+        .route("/api/storms", get(storms))
+        .with_state(state);
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
+        .await
+        .unwrap();
     tracing::info!("backend escuchando en :{port}");
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn place_name_prefers_neighbourhood_and_city() {
+        let geo = json!({ "address": { "suburb": "Los Belenes", "city": "Zapopan", "state": "Jalisco" } });
+        assert_eq!(place_name(&geo).as_deref(), Some("Los Belenes, Zapopan"));
+        assert_eq!(
+            place_name(&json!({ "address": { "state": "Jalisco" } })).as_deref(),
+            Some("Jalisco")
+        );
+        assert_eq!(place_name(&json!({})), None);
+    }
+
+    #[test]
+    fn destination_moves_along_bearing() {
+        // 1 degree of latitude ≈ 111.2 km.
+        assert_eq!(destination(20.0, -103.0, 0.0, 111.2), (21.0, -103.0));
+        let (lat, lon) = destination(20.0, -103.0, 90.0, 50.0);
+        assert!((lat - 20.0).abs() < 0.01 && lon > -103.0);
+    }
+
+    #[test]
+    fn distance_matches_known_values() {
+        assert!((distance_km(20.0, -103.0, 21.0, -103.0) - 111.2).abs() < 0.5);
+        // Guadalajara -> Mexico City ≈ 460 km.
+        assert!((distance_km(20.67, -103.35, 19.43, -99.13) - 460.0).abs() < 15.0);
+    }
+
+    #[test]
+    fn near_storms_filters_current_and_close() {
+        let f = |name: &str, current: &str, lon: f64, lat: f64| {
+            json!({ "geometry": { "coordinates": [lon, lat] }, "properties": {
+                "eventname": name, "iscurrent": current, "alertlevel": "Orange",
+                "severitydata": { "severity": 150.4 } } })
+        };
+        let list = json!({ "features": [
+            f("FAR-26", "true", -60.0, 15.0),
+            f("OLD-26", "false", -104.0, 19.0),
+            f("ERICK-26", "true", -105.0, 18.0),
+            f("LUIS-26", "true", -103.5, 20.0),
+        ] });
+        let near = near_storms(&list, 20.67, -103.35);
+        let names: Vec<_> = near.iter().map(|s| s["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["LUIS", "ERICK"]);
+        assert_eq!(near[0]["wind_kmh"], 150.0);
+    }
+
+    #[test]
+    fn phase_ids_are_snake_case() {
+        assert_eq!(phase_id(0.0), "new_moon");
+        assert_eq!(phase_id(45.0), "waxing_crescent");
+        assert_eq!(phase_id(180.0), "full_moon");
+    }
 }

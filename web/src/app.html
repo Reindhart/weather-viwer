@@ -4,6 +4,14 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<script>
+			// Avoid a light flash before the app loads; same rules as the theme toggle in +page.svelte
+			// and themeAt() in src/lib/weather.ts.
+			const t = localStorage.getItem('theme');
+			const m = new Date().getHours() * 60 + new Date().getMinutes();
+			if (t === 'dark' || (t !== 'light' && (m < 420 || m >= 1110)))
+				document.documentElement.classList.add('dark');
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
