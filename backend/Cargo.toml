@@ -7,7 +7,7 @@ edition = "2024"
 axum = "0.8.9"
 dotenvy = "0.15.7"
 redis = { version = "1.8.5", features = ["tokio-comp", "tls-native-tls"] }
-reqwest = { version = "0.13.5", features = ["json", "rustls"], default-features = false }
+reqwest = { version = "0.13.5", features = ["json", "rustls", "query"], default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls", "postgres"] }

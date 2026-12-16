@@ -1,1 +1,29 @@
 @import 'tailwindcss';
+
+@layer components {
+	.card {
+		@apply rounded-2xl border border-white/10 bg-white/10 p-4 shadow-lg shadow-black/20 backdrop-blur-md;
+	}
+	.card-title {
+		@apply mb-3 text-sm font-semibold tracking-wide text-white/70 uppercase;
+	}
+	.stats {
+		@apply grid grid-cols-3 gap-px overflow-hidden rounded-xl bg-white/10;
+	}
+}
+
+* {
+	scrollbar-width: thin;
+	scrollbar-color: rgb(255 255 255 / 0.25) transparent;
+}
+
+details > summary {
+	list-style: none;
+	cursor: pointer;
+}
+details > summary::-webkit-details-marker {
+	display: none;
+}
+details[open] .chevron {
+	rotate: 180deg;
+}
