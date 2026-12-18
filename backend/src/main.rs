@@ -597,15 +597,30 @@ async fn astro(Query(q): Query<AstroQuery>) -> Result<Json<Value>, ApiError> {
     })))
 }
 
+// Redis is optional: a wrong or unreachable URL costs at most a few seconds at startup, then the backend
+// runs without cache. Without timeouts the client waits forever on a server that never answers.
 async fn connect_redis(url: &str) -> Option<ConnectionManager> {
     let client = redis::Client::open(url)
-        .inspect_err(|e| tracing::warn!("redis url: {e}"))
+        .inspect_err(|e| tracing::warn!("redis url inválida: {e}"))
         .ok()?;
-    let con = client
-        .get_connection_manager()
-        .await
-        .inspect_err(|e| tracing::warn!("redis sin conexión, se sigue sin caché: {e}"))
-        .ok()?;
+    let host = client.get_connection_info().addr().to_string();
+    tracing::info!("conectando a redis en {host}…");
+    if url.starts_with("redis://") && host.contains("upstash.io") {
+        tracing::warn!("Upstash solo acepta TLS: la URL debe empezar con rediss://");
+    }
+    let config = redis::aio::ConnectionManagerConfig::new()
+        .set_connection_timeout(Some(Duration::from_secs(3)))
+        .set_response_timeout(Some(Duration::from_secs(2)))
+        .set_number_of_retries(1);
+    let con = tokio::time::timeout(
+        Duration::from_secs(5),
+        client.get_connection_manager_with_config(config),
+    )
+    .await
+    .map_err(|_| "sin respuesta en 5 s".to_string())
+    .and_then(|r| r.map_err(|e| e.to_string()))
+    .inspect_err(|e| tracing::warn!("redis sin conexión, se sigue sin caché: {e}"))
+    .ok()?;
     tracing::info!("redis conectado");
     Some(con)
 }
@@ -620,9 +635,21 @@ async fn main() {
     } else {
         "DEV"
     };
+    // Bind first: the platform's health check sees the port open while Redis is still connecting.
+    let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
+        .await
+        .unwrap_or_else(|e| panic!("no se pudo abrir el puerto {port}: {e}"));
+    tracing::info!("puerto {port} abierto (APP_ENV={prefix})");
+
     let redis = match std::env::var(format!("{prefix}_REDIS_URL")) {
         Ok(url) if !url.trim().is_empty() => connect_redis(url.trim()).await,
-        _ => None,
+        _ => {
+            tracing::warn!(
+                "{prefix}_REDIS_URL no definida: el backend funciona sin caché compartida"
+            );
+            None
+        }
     };
     let owm_key = std::env::var("OPENWEATHER_API_KEY")
         .ok()
@@ -667,10 +694,6 @@ async fn main() {
         )
     };
 
-    let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
-        .await
-        .unwrap();
     tracing::info!("backend escuchando en :{port}");
     axum::serve(listener, app).await.unwrap();
 }
