@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 // WEATHER_API_BASE at build time overrides both (e.g. a staging server).
 pub const API_BASE: &str = match option_env!("WEATHER_API_BASE") {
     Some(url) => url,
-    None if cfg!(debug_assertions) => "http://localhost:8080",
+    None if cfg!(debug_assertions) => "http://localhost:8000",
     None => "https://limited-clarine-penguinapple-6c2982b8.cloud.mistral.run",
 };
 const RAINVIEWER_URL: &str = "https://api.rainviewer.com/public/weather-maps.json";

@@ -17,9 +17,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.roundToInt
 
-// Debug builds talk to the PC's backend (`adb reverse tcp:8080 tcp:8080` maps the phone's localhost to it);
+// Debug builds talk to the PC's backend (`adb reverse tcp:8000 tcp:8000` maps the phone's localhost to it);
 // release builds to the deployed one.
-const val API_LOCAL = "http://localhost:8080"
+const val API_LOCAL = "http://localhost:8000"
 const val API_PROD = "https://limited-clarine-penguinapple-6c2982b8.cloud.mistral.run"
 val API_BASE: String get() = if (isDebugBuild()) API_LOCAL else API_PROD
 

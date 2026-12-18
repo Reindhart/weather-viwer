@@ -40,7 +40,7 @@ weather-radar-ecosystem/
 
 | Componente | Entorno de Desarrollo (Local) | Entorno de Producción (Nube) |
 | :--- | :--- | :--- |
-| **Backend** | Ejecución nativa con `cargo run` (`localhost:8080`) | Contenedor Docker en **Koyeb** (0.1 vCPU, 512 MB, Washington D.C.) |
+| **Backend** | Ejecución nativa con `cargo run` (`localhost:8000`) | Contenedor Docker en **Koyeb** (0.1 vCPU, 512 MB, Washington D.C.) |
 | **Base de Datos** | PostgreSQL local | **Neon.tech** (Serverless Postgres) |
 | **Caché** | Redis ejecutándose en WSL2 | **Upstash Redis** (TLS `rediss://`) |
 | **Web** | Servidor local Vite (`pnpm dev`) | Hosting estático / Edge (Vercel, Cloudflare Pages o Fly.io) |
@@ -136,8 +136,8 @@ memoria, así que las peticiones repetidas no gastan el ancho de banda de Upstas
 | Cliente | Desarrollo | Producción | Dónde se cambia |
 | :--- | :--- | :--- | :--- |
 | Web | relativa (`/api`, proxy de Vite) | `pnpm build` usa `VITE_API_BASE` | `web/.env.production` |
-| Android | build *debug* → `localhost:8080` (`adb reverse`) | build *release* → producción | `API_PROD` en `mobile/shared/.../Api.kt` |
-| Escritorio | `cargo run` → `localhost:8080` | `cargo build --release` → producción | `desktop/src/api.rs`, o `WEATHER_API_BASE` al compilar |
+| Android | build *debug* → `localhost:8000` (`adb reverse`) | build *release* → producción | `API_PROD` en `mobile/shared/.../Api.kt` |
+| Escritorio | `cargo run` → `localhost:8000` | `cargo build --release` → producción | `desktop/src/api.rs`, o `WEATHER_API_BASE` al compilar |
 
 La imagen escucha en el puerto `8000` (`ENV PORT=8000` en el `Dockerfile`), que es al que reenvía el servidor.
 
@@ -167,20 +167,20 @@ Cada carpeta tiene su propio toolchain: los comandos se corren **desde esa carpe
 
 ### Backend (`backend/`)
 1. Crea `backend/.env` con las variables de la sección 4. Basta con `APP_ENV=development` y `PORT=8080`.
-2. `cargo run` → escucha en `http://localhost:8080`.
-3. Comprobación rápida: `http://localhost:8080/api/weather?lat=20.67&lon=-103.35` debe devolver JSON.
+2. `cargo run` → escucha en `http://localhost:8000`.
+3. Comprobación rápida: `http://localhost:8000/api/weather?lat=20.67&lon=-103.35` debe devolver JSON.
 
 Endpoints: `/api/weather`, `/api/astro`, `/api/nearby`, `/api/storms`, `/api/places?q=` (buscador de lugares, geocodificador abierto de Open-Meteo) y `/api/tiles/{capa}/{z}/{x}/{y}`.
 
 ### Web (`web/`)
 1. Con el backend corriendo: `pnpm install` (solo la primera vez) y `pnpm dev`.
-2. Abre `http://localhost:5173`. Vite reenvía `/api` al backend en `127.0.0.1:8080`. Si el pronóstico marca
+2. Abre `http://localhost:5173`. Vite reenvía `/api` al backend en `127.0.0.1:8000`. Si el pronóstico marca
    error, casi siempre es que el backend no está encendido.
 3. Build de producción: `pnpm build`.
 
 ### Móvil (`mobile/`)
-La app pide los datos al backend en `http://localhost:8080`. En el teléfono o el emulador, ese `localhost` se
-redirige a tu PC con **`adb reverse tcp:8080 tcp:8080`** (hay que repetirlo cada vez que se reconecta el
+La app pide los datos al backend en `http://localhost:8000`. En el teléfono o el emulador, ese `localhost` se
+redirige a tu PC con **`adb reverse tcp:8000 tcp:8000`** (hay que repetirlo cada vez que se reconecta el
 dispositivo). Sin backend, la app muestra el error con «Reintentar»; el radar de lluvia y el satélite siguen
 funcionando porque se piden directo a RainViewer y a NASA.
 
@@ -202,7 +202,7 @@ activar *Inicio automático* para la app, o el sistema puede frenar las actualiz
    (*Pair Devices Using Wi-Fi*) o con `adb pair IP:PUERTO`.
 2. En Xiaomi/HyperOS activa también *Instalar vía USB* y *Depuración USB (ajustes de seguridad)*.
    Sin la primera, la instalación se cancela; sin la segunda, adb no puede tocar la pantalla.
-3. Comprueba que aparece con `adb devices` y ejecuta `adb reverse tcp:8080 tcp:8080`.
+3. Comprueba que aparece con `adb devices` y ejecuta `adb reverse tcp:8000 tcp:8000`.
 4. Desde `mobile/`: `.\gradlew.bat :androidApp:installDebug`, o el botón ▶ de Android Studio con el módulo
    `androidApp`.
 
@@ -225,7 +225,7 @@ Las opciones son una Mac, una Mac en la nube o un runner macOS de CI. Con macOS:
 y ejecuta el esquema `iosApp`.
 
 ### Escritorio (`desktop/`)
-Con el backend corriendo en `:8080`, `cargo run` abre la ventana con datos reales de `/api/weather`, `/api/astro`
+Con el backend corriendo en `:8000`, `cargo run` abre la ventana con datos reales de `/api/weather`, `/api/astro`
 y `/api/storms` (se refrescan cada 10 min): pestañas Ahora / Por horas / Por días / Sol y luna y tema
 automático/claro/oscuro. Sin backend muestra "No se pudo cargar el clima" con "Reintentar".
 
