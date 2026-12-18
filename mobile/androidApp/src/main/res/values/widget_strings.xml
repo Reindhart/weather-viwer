@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Names and descriptions in the launcher's widget picker. -->
+<resources>
+    <string name="widget_forecast">Pronóstico completo</string>
+    <string name="widget_forecast_desc">Ahora, las próximas horas y cuatro días.</string>
+    <string name="widget_summary">Resumen</string>
+    <string name="widget_summary_desc">Temperatura, máxima y mínima y calidad del aire.</string>
+    <string name="widget_compact">Compacto</string>
+    <string name="widget_compact_desc">Una línea con el clima actual.</string>
+    <string name="widget_hours">Por horas</string>
+    <string name="widget_hours_desc">Las próximas seis horas.</string>
+    <string name="widget_days">Por días</string>
+    <string name="widget_days_desc">Los próximos cuatro días.</string>
+    <string name="widget_clear">Transparente</string>
+    <string name="widget_clear_desc">Solo texto e íconos sobre tu fondo de pantalla.</string>
+    <string name="widget_clear_small">Transparente pequeño</string>
+    <string name="widget_clear_small_desc">Temperatura y calidad del aire sobre tu fondo.</string>
+    <string name="widget_moon">Fase de la luna</string>
+    <string name="widget_moon_desc">La luna de hoy y su iluminación.</string>
+    <string name="widget_sun">Sol y luna</string>
+    <string name="widget_sun_desc">Amanecer, atardecer, salida y puesta de la luna.</string>
+    <string name="widget_penguin">Pingüino</string>
+    <string name="widget_penguin_desc">La mascota se viste según el clima.</string>
+    <string name="widget_penguin_hours">Pingüino y horas</string>
+    <string name="widget_penguin_hours_desc">La mascota y las próximas horas.</string>
+    <string name="widget_radar">Radar</string>
+    <string name="widget_radar_desc">Radar de lluvia con reproducción y zoom.</string>
+</resources>

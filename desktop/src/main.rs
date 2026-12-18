@@ -2,6 +2,7 @@
 //! and the mobile app; data from the backend (api.rs), radar map on a canvas (map.rs).
 
 mod api;
+mod art;
 mod charts;
 mod legend;
 mod location;
@@ -129,6 +130,7 @@ enum Msg {
     Legend,
     Play,
     Tick,
+    Anim, // redraw for the mascot's animation
     Frame(usize),
     Live,
     RadarRefresh,
@@ -207,6 +209,7 @@ struct App {
     wview: View, // the radar widget pans and zooms on its own
     panel: bool,  // notification and widget settings in place of the tab content
     notify: notify::Settings,
+    born: Instant, // the mascot's animation clock
 }
 
 impl App {
@@ -255,6 +258,7 @@ impl App {
             wview: View::new(coords.lat, coords.lon),
             panel: false,
             notify: notify::load(),
+            born: Instant::now(),
         };
         let mut app = app;
         let open: Vec<Kind> = Kind::ALL
@@ -795,6 +799,7 @@ impl App {
             }
             Msg::Pump => return self.fetch_tiles(),
             Msg::Tick => self.frame = (self.frame + 1) % self.frames.len().max(1),
+            Msg::Anim => {}
             Msg::Frame(i) => {
                 self.frame = i.min(self.frames.len().saturating_sub(1));
                 self.playing = false;
@@ -874,6 +879,10 @@ impl App {
         ];
         if self.playing {
             subs.push(iced::time::every(Duration::from_millis(700)).map(|_| Msg::Tick));
+        }
+        // The mascot moves only while it can be seen: main window open on "Ahora".
+        if self.main.is_some() && self.tab == Tab::Now && !self.panel && self.f.is_some() {
+            subs.push(iced::time::every(Duration::from_millis(66)).map(|_| Msg::Anim));
         }
         if self.backlog {
             subs.push(iced::time::every(Duration::from_secs(4)).map(|_| Msg::Pump));
@@ -1295,9 +1304,23 @@ impl App {
                     text(&cur.time[11..]).size(13).color(p.muted)
                 ],
                 row![
-                    column![icon(&s.icon, 110.0), text(s.label).size(18)]
-                        .align_x(Alignment::Center)
-                        .width(Fill),
+                    column![
+                        canvas(art::Penguin {
+                            m: mascot(
+                                cur.weather_code,
+                                cur.is_day,
+                                cur.temperature,
+                                f.air.as_ref().map(|a| a.us_aqi)
+                            ),
+                            t: self.born.elapsed().as_secs_f32(),
+                        })
+                        .width(130)
+                        .height(130),
+                        text(s.label).size(18)
+                    ]
+                    .spacing(6)
+                    .align_x(Alignment::Center)
+                    .width(Fill),
                     column![
                         row![
                             text(f0(cur.temperature)).size(72).font(Font {
@@ -1312,6 +1335,37 @@ impl App {
                         ]
                         .spacing(12),
                     ]
+                    .push(f.air.as_ref().map(|aq| {
+                        let (label, color) = aqi_level(aq.us_aqi);
+                        container(
+                            row![
+                                container(space())
+                                    .width(8)
+                                    .height(8)
+                                    .style(move |_| container::Style {
+                                        background: Some(rgb(color).into()),
+                                        border: Border {
+                                            radius: 4.0.into(),
+                                            ..Default::default()
+                                        },
+                                        ..Default::default()
+                                    }),
+                                text(format!("ICA {} · {label}", aq.us_aqi)).size(13)
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([4, 12])
+                        .style(move |_| container::Style {
+                            background: Some(tint(p.fg, 0.1).into()),
+                            border: Border {
+                                radius: 999.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        })
+                    }))
+                    .spacing(6)
                     .align_x(Alignment::Center)
                     .width(Fill),
                 ]
@@ -1331,50 +1385,21 @@ impl App {
 
         col = col.push(card(
             p,
-            Some("Previsión por horas"),
+            Some("Próximas 24 horas"),
             None,
             self.hourly_strip(p, f, start),
         ));
         col = col.push(card(
             p,
-            Some("Previsión diaria"),
+            Some("Pronóstico de 5 días"),
             None,
-            self.daily_chart(p, f),
+            self.day_ranges(p, f),
         ));
+        col = col.push(self.gauges(p, f, start));
 
         let conditions = [
             (
-                "wind".to_string(),
-                "Velocidad del viento",
-                format!(
-                    "{} km/h {}",
-                    f0(cur.wind_speed),
-                    wind_dir(cur.wind_direction)
-                ),
-            ),
-            (
-                "windsock".into(),
-                "Rachas de viento",
-                format!("{} km/h", f0(cur.wind_gusts)),
-            ),
-            ("humidity".into(), "Humedad", format!("{}%", cur.humidity)),
-            (
-                "thermometer-colder".into(),
-                "Punto de rocío",
-                format!("{}°", f0(cur.dew_point)),
-            ),
-            (
-                "barometer".into(),
-                "Presión",
-                format!("{} hPa", f0(cur.pressure)),
-            ),
-            (
-                uv_icon(cur.uv_index),
-                "Índice UV",
-                format!("{} {}", f0(cur.uv_index), uv_label(cur.uv_index)),
-            ),
-            (
-                "cloudy".into(),
+                "cloudy".to_string(),
                 "Nubosidad",
                 format!("{}%", cur.cloud_cover),
             ),
@@ -1389,9 +1414,9 @@ impl App {
                 format!("{} mm", cur.precipitation),
             ),
             (
-                "thermometer".into(),
-                "Sensación térmica",
-                format!("{}°", f0(cur.apparent_temperature)),
+                "thermometer-colder".into(),
+                "Punto de rocío",
+                format!("{}°", f0(cur.dew_point)),
             ),
         ];
         let grid = column(conditions.chunks(2).map(|pair| {
@@ -1400,7 +1425,7 @@ impl App {
                 .into()
         }))
         .spacing(14);
-        col = col.push(card(p, Some("Condiciones actuales"), None, grid));
+        col = col.push(card(p, Some("Más condiciones"), None, grid));
 
         if let Some(aq) = &f.air {
             let (label, color) = aqi_level(aq.us_aqi);
@@ -1440,18 +1465,133 @@ impl App {
                 .align_y(Alignment::Center),
             ));
         }
+        col.into()
+    }
 
-        col.push(card(
-            p,
-            None,
-            None,
+    // Next five days as range bars on one shared scale; today marks the current temperature.
+    fn day_ranges<'a>(&'a self, p: Palette, f: &'a Forecast) -> Element<'a, Msg> {
+        let d = &f.daily;
+        let n = d.time.len().min(5);
+        let lo = d.min[..n].iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = d.max[..n].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let rows = (0..n).map(|i| -> Element<'a, Msg> {
+            let pr = d.precipitation_probability[i];
             row![
-                sun_time(p, "sunrise", "Amanecer", Some(&d.sunrise[0][11..]), false),
-                space::horizontal(),
-                sun_time(p, "sunset", "Atardecer", Some(&d.sunset[0][11..]), true)
+                text(day_name(i, &d.time[i])).font(MEDIUM).width(56),
+                icon(&sky(d.weather_code[i], true).icon, 36.0),
+                text(if pr >= 10 { format!("{pr}%") } else { String::new() })
+                    .size(13)
+                    .color(p.accent)
+                    .width(44),
+                text(format!("{}°", f0(d.min[i])))
+                    .color(p.muted)
+                    .width(36)
+                    .align_x(Alignment::End),
+                canvas(art::RangeBar {
+                    lo,
+                    hi,
+                    min: d.min[i],
+                    max: d.max[i],
+                    now: (i == 0).then_some(f.current.temperature),
+                    palette: p,
+                })
+                .width(Fill)
+                .height(16),
+                text(format!("{}°", f0(d.max[i]))).font(MEDIUM).width(36),
             ]
-            .align_y(Alignment::Center),
-        ))
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
+        });
+        column(rows)
+            .push(
+                container(
+                    button(text(format!("Ver los {} días", d.time.len())).size(13).font(MEDIUM))
+                        .padding([6, 14])
+                        .style(pill(p, false))
+                        .on_press(Msg::Tab(Tab::Days)),
+                )
+                .align_right(Fill),
+            )
+            .spacing(10)
+            .into()
+    }
+
+    // Six gauge tiles, three per row: UV, humidity, feels-like, wind, sun, pressure (mobile's Gauges.kt).
+    fn gauges<'a>(&'a self, p: Palette, f: &'a Forecast, start: usize) -> Element<'a, Msg> {
+        use art::Dial;
+        let (cur, d) = (&f.current, &f.daily);
+        let rise = minutes(&d.sunrise[0]) as f32;
+        let set = minutes(&d.sunset[0]) as f32;
+        let now = minutes(&cur.time) as f32;
+        let daytime = (rise..set).contains(&now);
+        let trend = pressure_trend(cur.pressure, f.hourly.pressure.get(start + 3).copied());
+        let note = feels_note(cur.apparent_temperature, cur.temperature);
+        let (sun_title, sun_time) = if daytime {
+            ("Atardecer", &d.sunset[0][11..])
+        } else {
+            ("Amanecer", &d.sunrise[0][11..])
+        };
+        let tiles: Vec<(String, String, String, Dial)> = vec![
+            (
+                "Índice UV".into(),
+                f0(cur.uv_index),
+                uv_label(cur.uv_index).into(),
+                Dial::Uv(cur.uv_index),
+            ),
+            (
+                "Humedad".into(),
+                format!("{} %", cur.humidity),
+                format!("Punto de rocío {}°", f0(cur.dew_point)),
+                Dial::Humidity(cur.humidity),
+            ),
+            (
+                "Sensación real".into(),
+                format!("{}°", f0(cur.apparent_temperature)),
+                note.into(),
+                Dial::Feels(cur.apparent_temperature),
+            ),
+            (
+                wind_name(cur.wind_direction).into(),
+                format!("{} km/h", f0(cur.wind_speed)),
+                format!("Rachas {} km/h", f0(cur.wind_gusts)),
+                Dial::Wind(cur.wind_direction),
+            ),
+            (
+                sun_title.into(),
+                sun_time.into(),
+                format!("{} – {}", &d.sunrise[0][11..], &d.sunset[0][11..]),
+                Dial::Sun(daytime.then(|| (now - rise) / (set - rise))),
+            ),
+            (
+                "Presión".into(),
+                f0(cur.pressure),
+                trend.map_or("hPa".into(), |t| format!("{t} · hPa")),
+                Dial::Pressure(cur.pressure),
+            ),
+        ];
+        let tile = |(title, value, caption, dial): (String, String, String, Dial)| -> Element<'a, Msg> {
+            card(
+                p,
+                None,
+                None,
+                column![
+                    text(title).size(13).color(p.muted).width(Fill),
+                    canvas(art::Gauge { dial, palette: p }).width(Fill).height(72),
+                    text(value).size(24).font(MEDIUM),
+                    text(caption).size(12).color(p.muted),
+                ]
+                .spacing(4)
+                .align_x(Alignment::Center),
+            )
+        };
+        let mut tiles = tiles.into_iter();
+        column((0..2).map(|_| {
+            row(tiles.by_ref().take(3).map(tile))
+                .spacing(14)
+                .into()
+        }))
+        .spacing(14)
         .into()
     }
 
@@ -1613,7 +1753,8 @@ impl App {
 
     fn days_tab<'a>(&'a self, p: Palette, f: &'a Forecast) -> Element<'a, Msg> {
         let d = &f.daily;
-        column((0..d.time.len()).map(|i| {
+        let chart = card(p, Some("Máximas y mínimas"), None, self.daily_chart(p, f));
+        column(std::iter::once(chart).chain((0..d.time.len()).map(|i| {
             let s = sky(d.weather_code[i], true);
             let summary = row![
                 column![
@@ -1665,7 +1806,7 @@ impl App {
                 ),
             ];
             expandable(p, self.open_days[i], Msg::Day(i), summary, stats)
-        }))
+        })))
         .spacing(10)
         .into()
     }

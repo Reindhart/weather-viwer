@@ -247,6 +247,69 @@ export const stormAlert = (s: Storm) =>
 		' '
 	);
 
+// Eight-point compass name for titles ("Oeste"), where the 16-point code (windDir) is too terse.
+const DIR_NAMES = ['Norte', 'Noreste', 'Este', 'Sureste', 'Sur', 'Suroeste', 'Oeste', 'Noroeste'];
+export const windName = (deg: number) => DIR_NAMES[((Math.round(deg / 45) % 8) + 8) % 8];
+
+// The mascot's look for the current weather: what the penguin wears and which sky sits behind it.
+// Same rules as mobile (Settings.kt) and desktop (weather.rs).
+export type Backdrop = 'clear-day' | 'clear-night' | 'cloudy' | 'fog' | 'rain' | 'storm' | 'snow';
+export type Mascot = {
+	backdrop: Backdrop;
+	mask: boolean; // unhealthy air
+	umbrella: boolean; // rain, drizzle, showers, storms
+	sunglasses: boolean; // clear daytime sky
+	beanie: boolean; // cold or snow
+	sleepy: boolean; // night without rain
+};
+
+export function backdrop(code: number, isDay: boolean): Backdrop {
+	if (code <= 1) return isDay ? 'clear-day' : 'clear-night';
+	if (code === 45 || code === 48) return 'fog';
+	if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return 'rain';
+	if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow';
+	if (code >= 95 && code <= 99) return 'storm';
+	return 'cloudy';
+}
+
+export function mascot(code: number, isDay: boolean, tempC: number, aqi?: number | null): Mascot {
+	const b = backdrop(code, isDay);
+	const wet = b === 'rain' || b === 'storm';
+	return {
+		backdrop: b,
+		mask: (aqi ?? 0) > 150,
+		umbrella: wet,
+		sunglasses: b === 'clear-day',
+		beanie: b === 'snow' || tempC < 12,
+		sleepy: !isDay && !wet
+	};
+}
+
+// Accessible description of the mascot, e.g. "Pingüino con paraguas y gorro".
+export function mascotLabel(m: Mascot): string {
+	const wears = [
+		m.umbrella && 'paraguas',
+		m.sunglasses && 'lentes de sol',
+		m.beanie && 'gorro',
+		m.mask && 'cubrebocas'
+	].filter(Boolean);
+	const base = m.sleepy ? 'Pingüino dormido' : 'Pingüino';
+	return wears.length ? `${base} con ${wears.join(', ').replace(/, ([^,]*)$/, ' y $1')}` : base;
+}
+
+// "Se siente más fresco/cálido" when feels-like differs from the air temperature by 2 °C or more.
+export function feelsNote(feelsC: number, tempC: number): string {
+	const d = feelsC - tempC;
+	return d <= -2 ? 'Se siente más fresco' : d >= 2 ? 'Se siente más cálido' : 'Igual que la real';
+}
+
+// Pressure trend from the value three hours ahead (hPa).
+export function pressureTrend(now: number, later?: number | null): string | null {
+	if (later == null) return null;
+	const d = later - now;
+	return d > 1 ? 'Subiendo' : d < -1 ? 'Bajando' : 'Estable';
+}
+
 // Notification text for rain detected on the ring of points around the user.
 export function nearbyAlert(points: { bearing: number; mm: number }[], km: number): string | null {
 	const wet = points.filter((p) => p.mm >= 0.1);

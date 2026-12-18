@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home-screen widgets, dark system theme. -->
+<resources>
+    <color name="widget_bg">#F20B1D45</color>
+    <color name="widget_fg">#FFFFFF</color>
+    <color name="widget_muted">#B3FFFFFF</color>
+    <color name="widget_chip">#1FFFFFFF</color>
+    <color name="widget_accent">#7DD3FC</color>
+    <color name="widget_max">#FBBF24</color>
+    <color name="widget_min">#A5B4FC</color>
+</resources>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Text drawn straight on the wallpaper (transparent widgets, text over the penguin's sky). -->
+    <style name="WidgetClearText">
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:shadowColor">#99000000</item>
+        <item name="android:shadowDx">0</item>
+        <item name="android:shadowDy">1</item>
+        <item name="android:shadowRadius">4</item>
+    </style>
+
+    <style name="WidgetRoot">
+        <item name="android:background">@drawable/widget_bg</item>
+        <item name="android:clipToOutline">true</item>
+    </style>
+</resources>

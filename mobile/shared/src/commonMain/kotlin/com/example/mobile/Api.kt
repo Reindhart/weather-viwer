@@ -26,11 +26,17 @@ val DEFAULT_COORDS = Coords(20.7517, -103.39, "Guadalajara (predeterminada)")
 
 class ApiException(message: String) : Exception(message)
 
-private suspend fun HttpClient.getJson(path: String): JsonObject {
-    val res: HttpResponse = get("$API_BASE$path")
+// Raw body, for callers that keep a copy (the widgets cache the last good answer).
+suspend fun fetchText(http: HttpClient, path: String): String {
+    val res: HttpResponse = http.get("$API_BASE$path")
     if (!res.status.isSuccess()) throw ApiException("HTTP ${res.status.value}")
-    return Json.parseToJsonElement(res.bodyAsText()).jsonObject
+    return res.bodyAsText()
 }
+
+private suspend fun HttpClient.getJson(path: String): JsonObject = Json.parseToJsonElement(fetchText(this, path)).jsonObject
+
+fun weatherPath(c: Coords) = "/api/weather?lat=${c.lat}&lon=${c.lon}"
+fun astroPath(c: Coords, tz: String) = "/api/astro?lat=${c.lat}&lon=${c.lon}&tz=$tz"
 
 // Open-Meteo arrays may hold nulls (missing hours); they read as 0 so the screens never crash on a gap.
 private fun JsonObject.num(k: String) = this[k]?.jsonPrimitive?.doubleOrNull ?: 0.0
@@ -105,8 +111,8 @@ fun parseStorms(s: JsonObject): List<Storm> = s.arr("storms").map {
     )
 }
 
-suspend fun fetchWeather(http: HttpClient, c: Coords) = parseWeather(http.getJson("/api/weather?lat=${c.lat}&lon=${c.lon}"), c)
-suspend fun fetchAstro(http: HttpClient, c: Coords, tz: String) = parseAstro(http.getJson("/api/astro?lat=${c.lat}&lon=${c.lon}&tz=$tz"))
+suspend fun fetchWeather(http: HttpClient, c: Coords) = parseWeather(http.getJson(weatherPath(c)), c)
+suspend fun fetchAstro(http: HttpClient, c: Coords, tz: String) = parseAstro(http.getJson(astroPath(c, tz)))
 suspend fun fetchStorms(http: HttpClient, c: Coords) = parseStorms(http.getJson("/api/storms?lat=${c.lat}&lon=${c.lon}"))
 
 // One tile tells whether the backend's OpenWeather key works, instead of a map full of failed tiles.

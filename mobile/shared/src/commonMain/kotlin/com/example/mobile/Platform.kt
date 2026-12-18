@@ -5,3 +5,19 @@ expect fun minutesOfDay(): Int
 
 // Unix seconds → "HH:mm" in the device's time zone (radar frame times).
 expect fun hhmm(epochSeconds: Long): String
+
+// Small text values kept on the device (settings, last place), shared with the home-screen widgets.
+expect fun loadText(name: String): String?
+expect fun saveText(name: String, text: String)
+
+// Fresh weather reached the app: home-screen widgets redraw (Android).
+expect fun weatherUpdated()
+
+// Last place the app showed, so the widgets forecast the same spot.
+fun saveCoords(c: Coords) = saveText("coords", "${c.lat};${c.lon};${c.label}")
+
+fun loadCoords(): Coords? = loadText("coords")?.split(';', limit = 3)?.let { p ->
+    val lat = p.getOrNull(0)?.toDoubleOrNull()
+    val lon = p.getOrNull(1)?.toDoubleOrNull()
+    if (lat == null || lon == null) null else Coords(lat, lon, p.getOrElse(2) { "" })
+}

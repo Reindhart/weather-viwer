@@ -40,7 +40,7 @@ weather-radar-ecosystem/
 
 | Componente | Entorno de Desarrollo (Local) | Entorno de Producción (Nube) |
 | :--- | :--- | :--- |
-| **Backend** | Ejecución nativa con `cargo run` (`localhost:8080`) | Contenedor Docker minimalista en **Fly.io** |
+| **Backend** | Ejecución nativa con `cargo run` (`localhost:8080`) | Contenedor Docker en **Koyeb** (0.1 vCPU, 512 MB, Washington D.C.) |
 | **Base de Datos** | PostgreSQL local | **Neon.tech** (Serverless Postgres) |
 | **Caché** | Redis ejecutándose en WSL2 | **Upstash Redis** (TLS `rediss://`) |
 | **Web** | Servidor local Vite (`pnpm dev`) | Hosting estático / Edge (Vercel, Cloudflare Pages o Fly.io) |
@@ -60,9 +60,8 @@ Encargado de la lógica de negocio, concurrencia, caché y procesamiento meteoro
   * `tokio` (`features = ["full"]`): Runtime asíncrono para manejar peticiones concurrentes.
   * `reqwest` (`features = ["json", "rustls"]`): Cliente HTTP asíncrono sin dependencias de OpenSSL del sistema.
   * `serde` & `serde_json`: Serialización y deserialización rápida de estructuras JSON.
-  * `sqlx` (`features = ["runtime-tokio", "tls-rustls", "postgres"]`): Driver asíncrono de PostgreSQL con verificación de consultas en tiempo de compilación.
-  * `redis` (`features = ["tokio-comp", "tls-native-tls"]`): Cliente asíncrono para comunicación con Redis local y Upstash.
-  * `tower-http` (`features = ["cors"]`): Middleware HTTP para control de CORS y trazabilidad.
+  * `redis` (`features = ["tokio-rustls-comp", "tls-rustls-webpki-roots", "connection-manager"]`): Cliente asíncrono para Redis local y Upstash (`rediss://` con rustls, sin OpenSSL).
+  * `sqlx` y `tower-http` (CORS) se agregarán cuando haya base de datos y la web se sirva desde otro dominio.
   * `dotenvy`: Carga de variables de entorno desde `.env` en desarrollo.
   * `tracing` & `tracing-subscriber`: Registro estructurado de logs y diagnósticos.
 
@@ -123,6 +122,17 @@ PORT=8080
 Redis y la API key son opcionales: sin Redis el backend funciona sin caché y sin la key esas capas del mapa
 se ocultan. `backend/.env` nunca se sube al repo.
 
+**Caché.** Hay dos niveles: memoria del proceso (tope de 48 MB) y Redis. Lo que se lee de Redis se queda 60 s en
+memoria, así que las peticiones repetidas no gastan el ancho de banda de Upstash (plan gratuito: 250 MB y
+10 GB al mes). Los tiles de OpenWeather (~45 KB cada uno) solo se guardan en memoria. Medidas de referencia:
+`/api/weather` ~23 KB (10 min de TTL), `/api/astro` ~6 KB.
+
+**Despliegue en Koyeb.** El `Dockerfile` está en `backend/` y espera esa carpeta como contexto: en el servicio,
+pon *Work directory* = `backend` (si el contexto es la raíz del repo, `cargo build` no encuentra `Cargo.toml`).
+La imagen ya define `APP_ENV=production`; en Koyeb solo faltan los secretos `PROD_REDIS_URL` y
+`OPENWEATHER_API_KEY` como variables del servicio. `PORT` lo pone Koyeb. `.env` y `target/` quedan fuera de la
+imagen por `.dockerignore`. Conviene que Upstash esté en `us-east-1`, cerca de Washington.
+
 ### Configuración de Gradle para Windows (`mobile/gradle.properties`)
 Para evitar advertencias en entornos Windows respecto a tareas de compilación de simuladores iOS:
 ```properties
@@ -159,6 +169,19 @@ La app pide los datos al backend en `http://localhost:8080`. En el teléfono o e
 redirige a tu PC con **`adb reverse tcp:8080 tcp:8080`** (hay que repetirlo cada vez que se reconecta el
 dispositivo). Sin backend, la app muestra el error con «Reintentar»; el radar de lluvia y el satélite siguen
 funcionando porque se piden directo a RainViewer y a NASA.
+
+**Pantalla "Ahora":** el pingüino (mascota propia, dibujada en `shared/androidMain/.../Art.kt`) cambia con el
+clima: fondo según cielo, paraguas con lluvia, lentes con sol, gorro con frío o nieve, cubrebocas con ICA > 150 y
+dormido de noche. Debajo: 24 h con temperatura y viento, 5 días con barras de rango, medidores (UV, humedad,
+sensación, brújula de viento, amanecer/atardecer, presión) y "Ajustes" (unidades de temperatura, viento y presión,
+tema, actualizar widgets de noche, notificaciones), guardados en `filesDir/settings.txt`.
+
+**Widgets de pantalla de inicio (Android):** 12 tipos con `RemoteViews` (sin Glance ni WorkManager):
+pronóstico completo, resumen, compacto, por horas, por días, transparente (dos tamaños), fase de la luna, sol y
+luna, pingüino, pingüino y horas, y radar con botones de zoom, reproducir y actualizar (MapLibre `MapSnapshotter`
++ tiles de RainViewer). Se refrescan cada 30 min y cada vez que la app descarga datos; sin red usan la última
+respuesta guardada. Siguen el modo claro/oscuro del sistema, no el tema de la app. En Xiaomi/HyperOS conviene
+activar *Inicio automático* para la app, o el sistema puede frenar las actualizaciones en segundo plano.
 
 **Android en un teléfono físico (depuración inalámbrica):**
 1. En el teléfono, activa *Opciones de desarrollador → Depuración inalámbrica* y vincúlalo desde Android Studio
@@ -229,5 +252,9 @@ las reglas de repetición de notificaciones (`notify.rs`). Los iconos Meteocons 
 
 - **URLs de producción en los clientes.** Hoy apuntan al backend local: la web, por el proxy de Vite (`web/vite.config.ts`), y la app móvil, a `http://localhost:8080` (`API_BASE` en `mobile/shared/.../Api.kt`, vía `adb reverse`), y el escritorio, a la misma dirección (`API_BASE` en `desktop/src/api.rs`). Antes de publicar hay que usar la URL del backend desplegado (Fly.io) por build/entorno y quitar el permiso de HTTP sin cifrar de `network_security_config.xml`.
 - **Escritorio fuera de Windows.** Ubicación automática, bandeja, notificaciones y el estilo de los widgets (acrílico, opacidad, barra de tareas) usan APIs de Windows (crates `windows` y `tray-icon`); en Linux y macOS queda el buscador y, al cerrar la ventana, la app termina. La compilación para esas plataformas no se ha probado.
-- **Widgets en móvil.** Pendientes: los de la app de clima de Xiaomi y uno de radar.
+- **Unidades en web y escritorio.** El pingüino, los medidores, la gráfica de 24 h y los rangos de 5 días ya
+  están en las tres apps, pero solo Android permite cambiar unidades (°F, m/s, inHg…). Las notificaciones
+  móviles solo tienen la configuración, aún no se envían en segundo plano.
+- **Lint de la web.** `pnpm lint` falla desde antes por la regla estricta de tipos sobre el JSON sin tipar de
+  Open-Meteo (`+page.svelte`, `RadarMap.svelte`); se arregla al definir DTOs propios en el backend.
 - **iOS fuera de alcance por ahora.** No hay dispositivo Apple; el código de `mobile/iosApp` y los `actual` de `iosMain` se mantienen como stubs mínimos.

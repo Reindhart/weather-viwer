@@ -4,6 +4,7 @@ import platform.Foundation.NSCalendar
 import platform.Foundation.NSCalendarUnitHour
 import platform.Foundation.NSCalendarUnitMinute
 import platform.Foundation.NSDate
+import platform.Foundation.NSUserDefaults
 
 actual fun minutesOfDay(): Int {
     val cal = NSCalendar.currentCalendar
@@ -14,3 +15,10 @@ actual fun minutesOfDay(): Int {
 actual fun hhmm(epochSeconds: Long): String =
     platform.Foundation.NSDateFormatter().apply { dateFormat = "HH:mm" }
         .stringFromDate(platform.Foundation.NSDate.dateWithTimeIntervalSince1970(epochSeconds.toDouble()))
+
+actual fun loadText(name: String): String? = NSUserDefaults.standardUserDefaults.stringForKey(name)
+
+actual fun saveText(name: String, text: String) = NSUserDefaults.standardUserDefaults.setObject(text, name)
+
+// shortcut: no iOS widgets yet (WidgetKit needs Swift), so nothing to refresh; wire it when iOS is in scope.
+actual fun weatherUpdated() = Unit

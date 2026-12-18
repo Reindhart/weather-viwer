@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home-screen widgets, light system theme. Same palette as the app (Tailwind sky / slate / amber / indigo). -->
+<resources>
+    <color name="widget_bg">#F2F0F9FF</color>
+    <color name="widget_fg">#0F172A</color>
+    <color name="widget_muted">#B30F172A</color>
+    <color name="widget_chip">#140F172A</color>
+    <color name="widget_accent">#0369A1</color>
+    <color name="widget_max">#B45309</color>
+    <color name="widget_min">#4F46E5</color>
+</resources>

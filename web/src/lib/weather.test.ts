@@ -2,6 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+	backdrop,
+	feelsNote,
+	mascot,
+	mascotLabel,
+	pressureTrend,
+	windName,
 	cycloneClass,
 	extremeAlerts,
 	nearbyAlert,
@@ -113,4 +119,32 @@ test('cyclone class and storm text', () => {
 		stormAlert({ name: 'ERICK', alert: 'Orange', wind_kmh: 180, km: 420 }),
 		'Huracán categoría 3 ERICK a 420 km de tu ubicación.'
 	);
+});
+
+test('mascot dresses for the weather', () => {
+	assert.equal(backdrop(0, true), 'clear-day');
+	assert.equal(backdrop(1, false), 'clear-night');
+	assert.equal(backdrop(3, true), 'cloudy');
+	assert.equal(backdrop(48, true), 'fog');
+	assert.equal(backdrop(81, true), 'rain');
+	assert.equal(backdrop(86, true), 'snow');
+	assert.equal(backdrop(96, false), 'storm');
+	const sunny = mascot(0, true, 25, 40);
+	assert.ok(sunny.sunglasses && !sunny.umbrella && !sunny.beanie && !sunny.mask && !sunny.sleepy);
+	const rainyNight = mascot(63, false, 10, 181);
+	assert.ok(rainyNight.umbrella && rainyNight.beanie && rainyNight.mask && !rainyNight.sleepy);
+	assert.ok(mascot(3, false, 18, null).sleepy);
+	assert.equal(mascotLabel(rainyNight), 'Pingüino con paraguas, gorro y cubrebocas');
+	assert.equal(mascotLabel(mascot(3, false, 18)), 'Pingüino dormido');
+});
+
+test('gauge captions', () => {
+	assert.equal(windName(270), 'Oeste');
+	assert.equal(windName(350), 'Norte');
+	assert.equal(windName(-45), 'Noroeste');
+	assert.equal(feelsNote(17, 18), 'Igual que la real');
+	assert.equal(feelsNote(30, 26), 'Se siente más cálido');
+	assert.equal(pressureTrend(1012, 1014), 'Subiendo');
+	assert.equal(pressureTrend(1012, 1012.5), 'Estable');
+	assert.equal(pressureTrend(1012, null), null);
 });

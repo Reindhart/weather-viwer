@@ -355,9 +355,111 @@ pub fn weekday_short(iso: &str) -> &'static str {
     ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][dow as usize]
 }
 
+// Eight-point compass name for titles ("Oeste"), where the 16-point code (wind_dir) is too terse.
+const DIR_NAMES: [&str; 8] = [
+    "Norte", "Noreste", "Este", "Sureste", "Sur", "Suroeste", "Oeste", "Noroeste",
+];
+pub fn wind_name(deg: f64) -> &'static str {
+    DIR_NAMES[((deg / 45.0).round() as i64).rem_euclid(8) as usize]
+}
+
+/// "Se siente más fresco/cálido" when feels-like differs from the air temperature by 2 °C or more.
+pub fn feels_note(feels: f64, temp: f64) -> &'static str {
+    match feels - temp {
+        d if d <= -2.0 => "Se siente más fresco",
+        d if d >= 2.0 => "Se siente más cálido",
+        _ => "Igual que la real",
+    }
+}
+
+/// Pressure trend from the value three hours ahead (hPa).
+pub fn pressure_trend(now: f64, later: Option<f64>) -> Option<&'static str> {
+    let d = later? - now;
+    Some(if d > 1.0 {
+        "Subiendo"
+    } else if d < -1.0 {
+        "Bajando"
+    } else {
+        "Estable"
+    })
+}
+
+/// The sky behind the mascot. Same rules as web (weather.ts) and mobile (Settings.kt).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Backdrop {
+    ClearDay,
+    ClearNight,
+    Cloudy,
+    Fog,
+    Rain,
+    Storm,
+    Snow,
+}
+
+/// What the penguin wears for the current weather.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mascot {
+    pub backdrop: Backdrop,
+    pub mask: bool,       // unhealthy air
+    pub umbrella: bool,   // rain, drizzle, showers, storms
+    pub sunglasses: bool, // clear daytime sky
+    pub beanie: bool,     // cold or snow
+    pub sleepy: bool,     // night without rain
+}
+
+pub fn backdrop(code: i32, is_day: bool) -> Backdrop {
+    match code {
+        0 | 1 if is_day => Backdrop::ClearDay,
+        0 | 1 => Backdrop::ClearNight,
+        45 | 48 => Backdrop::Fog,
+        51..=67 | 80..=82 => Backdrop::Rain,
+        71..=77 | 85 | 86 => Backdrop::Snow,
+        95..=99 => Backdrop::Storm,
+        _ => Backdrop::Cloudy,
+    }
+}
+
+pub fn mascot(code: i32, is_day: bool, temp: f64, aqi: Option<i32>) -> Mascot {
+    let b = backdrop(code, is_day);
+    let wet = matches!(b, Backdrop::Rain | Backdrop::Storm);
+    Mascot {
+        backdrop: b,
+        mask: aqi.unwrap_or(0) > 150,
+        umbrella: wet,
+        sunglasses: b == Backdrop::ClearDay,
+        beanie: b == Backdrop::Snow || temp < 12.0,
+        sleepy: !is_day && !wet,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mascot_dresses_for_the_weather() {
+        assert_eq!(backdrop(1, false), Backdrop::ClearNight);
+        assert_eq!(backdrop(48, true), Backdrop::Fog);
+        assert_eq!(backdrop(81, true), Backdrop::Rain);
+        assert_eq!(backdrop(86, true), Backdrop::Snow);
+        assert_eq!(backdrop(96, false), Backdrop::Storm);
+        let sunny = mascot(0, true, 25.0, Some(40));
+        assert!(sunny.sunglasses && !sunny.umbrella && !sunny.beanie && !sunny.mask);
+        let wet = mascot(63, false, 10.0, Some(181));
+        assert!(wet.umbrella && wet.beanie && wet.mask && !wet.sleepy);
+        assert!(mascot(3, false, 18.0, None).sleepy);
+    }
+
+    #[test]
+    fn gauge_captions() {
+        assert_eq!(wind_name(270.0), "Oeste");
+        assert_eq!(wind_name(350.0), "Norte");
+        assert_eq!(wind_name(-45.0), "Noroeste");
+        assert_eq!(feels_note(30.0, 26.0), "Se siente más cálido");
+        assert_eq!(feels_note(17.0, 18.0), "Igual que la real");
+        assert_eq!(pressure_trend(1012.0, Some(1010.0)), Some("Bajando"));
+        assert_eq!(pressure_trend(1012.0, None), None);
+    }
 
     #[test]
     fn rain_and_nearby_alerts_match_the_web() {

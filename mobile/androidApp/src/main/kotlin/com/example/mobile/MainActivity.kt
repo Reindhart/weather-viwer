@@ -1,6 +1,7 @@
 package com.example.mobile
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.location.Location
@@ -20,6 +21,7 @@ import androidx.compose.ui.tooling.preview.Preview
 
 class MainActivity : ComponentActivity() {
     private var coords by mutableStateOf<Coords?>(null)
+    private var tab by mutableStateOf<Tab?>(null)
 
     private val askLocation = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) readLocation()
@@ -28,6 +30,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        initPlatform(this)
+        tab = tabOf(intent)
 
         // Coarse is enough: the backend rounds coordinates to ~1 km. Without permission the app uses the default city.
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) readLocation()
@@ -35,13 +39,21 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             // The app picks light/dark by clock or by the user's choice, not the system's, so the bar icons follow it.
-            App(coords, onTheme = { theme ->
+            App(coords, tab, onTheme = { theme ->
                 val style = if (theme == Theme.Dark) SystemBarStyle.dark(Color.TRANSPARENT)
                 else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             })
         }
     }
+
+    // A widget tap while the app is open (singleTop): switch to the tab it asks for.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        tabOf(intent)?.let { tab = it }
+    }
+
+    private fun tabOf(intent: Intent?) = intent?.getStringExtra(EXTRA_TAB)?.let { name -> Tab.entries.firstOrNull { it.name == name } }
 
     // Last known fix first (instant); a fresh one when there is none (e.g. after a reboot).
     @Suppress("MissingPermission") // only called once ACCESS_COARSE_LOCATION is granted
@@ -61,6 +73,10 @@ class MainActivity : ComponentActivity() {
     private fun use(l: Location) {
         fun r(v: Double) = Math.round(v * 10_000) / 10_000.0
         coords = Coords(r(l.latitude), r(l.longitude), "Mi ubicación")
+    }
+
+    companion object {
+        const val EXTRA_TAB = "tab"
     }
 }
 

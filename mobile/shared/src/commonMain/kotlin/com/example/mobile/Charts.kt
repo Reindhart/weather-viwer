@@ -13,8 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -40,28 +42,103 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-data class HourItem(val time: String, val temp: Int, val sky: Sky, val prob: Int, val windDeg: Double, val windKmh: Int)
+// `temp` is already in the user's unit; `wind` is the formatted speed ("8.8 km/h").
+data class HourItem(val time: String, val temp: Int, val sky: Sky, val prob: Int, val windDeg: Double, val wind: String)
 
+// 24-hour chart: time, a temperature line with its values, then sky, rain chance and wind per column.
 @Composable
 fun HourlyStrip(hours: List<HourItem>) {
     val p = LocalPalette.current
-    LazyRow {
-        items(hours, key = { it.time }) { h ->
-            Column(
-                Modifier.width(64.dp).semantics(mergeDescendants = true) {},
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(h.time, style = MaterialTheme.typography.labelMedium, color = p.muted)
-                Text("${h.temp}°", style = MaterialTheme.typography.titleMedium)
-                WeatherIcon(h.sky.icon, h.sky.label, Modifier.size(40.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    WeatherIcon("raindrop", "Probabilidad de lluvia", Modifier.size(16.dp))
-                    Text("${h.prob}%", style = MaterialTheme.typography.labelMedium, color = if (h.prob > 0) p.accent else p.fg.copy(alpha = 0.4f))
+    val measurer = rememberTextMeasurer()
+    val col = 60.dp
+    val hi = hours.maxOf { it.temp }
+    val lo = hours.minOf { it.temp }
+    Column(Modifier.horizontalScroll(rememberScrollState())) {
+        Row {
+            hours.forEach { h ->
+                Text(h.time, style = MaterialTheme.typography.labelMedium, color = p.muted, textAlign = TextAlign.Center, modifier = Modifier.width(col))
+            }
+        }
+        Canvas(
+            Modifier.width(col * hours.size).height(72.dp).semantics {
+                contentDescription = hours.joinToString { "${it.time}: ${it.temp}°, ${it.sky.label}" }
+            },
+        ) {
+            val top = 24.dp.toPx()
+            val bottom = size.height - 8.dp.toPx()
+            fun x(i: Int) = (i + 0.5f) * col.toPx()
+            fun y(t: Int) = top + (hi - t).toFloat() / (hi - lo).coerceAtLeast(1) * (bottom - top)
+            val line = Path().apply { hours.forEachIndexed { i, h -> if (i == 0) moveTo(x(i), y(h.temp)) else lineTo(x(i), y(h.temp)) } }
+            val area = Path().apply {
+                addPath(line)
+                lineTo(x(hours.lastIndex), size.height)
+                lineTo(x(0), size.height)
+                close()
+            }
+            drawPath(area, Brush.verticalGradient(listOf(p.max.copy(alpha = 0.28f), p.max.copy(alpha = 0f)), top, size.height))
+            drawPath(line, p.max, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
+            hours.forEachIndexed { i, h ->
+                drawCircle(p.max, 3.dp.toPx(), Offset(x(i), y(h.temp)))
+                val t = measurer.measure("${h.temp}°", TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = p.fg))
+                drawText(t, topLeft = Offset(x(i) - t.size.width / 2f, y(h.temp) - t.size.height - 4.dp.toPx()))
+            }
+        }
+        Row {
+            hours.forEach { h ->
+                Column(
+                    Modifier.width(col).semantics(mergeDescendants = true) {},
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    WeatherIcon(h.sky.icon, null, Modifier.size(36.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        WeatherIcon("raindrop", "Probabilidad de lluvia", Modifier.size(16.dp))
+                        Text("${h.prob}%", style = MaterialTheme.typography.labelMedium, color = if (h.prob > 0) p.accent else p.fg.copy(alpha = 0.4f))
+                    }
+                    // Arrow points where the wind blows to (direction + 180°), like the web.
+                    Icon(Lucide.Navigation, "Viento del ${windDir(h.windDeg)}", Modifier.size(16.dp).rotate((h.windDeg + 180).toFloat()), tint = p.muted)
+                    Text(h.wind, style = MaterialTheme.typography.labelSmall, color = p.muted, maxLines = 1)
                 }
-                // Arrow points where the wind blows to (direction + 180°), like the web.
-                Icon(Lucide.Navigation, "Viento del ${windDir(h.windDeg)}", Modifier.size(16.dp).rotate((h.windDeg + 180).toFloat()), tint = p.muted)
-                Text("${h.windKmh} km/h", style = MaterialTheme.typography.labelSmall, color = p.muted)
+            }
+        }
+    }
+}
+
+// Days as rows with a temperature range bar on a shared scale; today's bar carries a dot at the current temperature.
+@Composable
+fun DayRanges(days: List<DayItem>, now: Int?) {
+    val p = LocalPalette.current
+    val hi = days.maxOf { it.max }
+    val lo = days.minOf { it.min }
+    val span = (hi - lo).coerceAtLeast(1).toFloat()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        days.forEachIndexed { i, d ->
+            Row(
+                Modifier.fillMaxWidth().height(40.dp).semantics(mergeDescendants = true) {
+                    contentDescription = "${d.name}: ${d.sky.label}, mínima ${d.min}°, máxima ${d.max}°" + if (d.prob >= 10) ", lluvia ${d.prob}%" else ""
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(d.name.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(52.dp))
+                WeatherIcon(d.sky.icon, null, Modifier.size(32.dp))
+                Text(
+                    if (d.prob >= 10) "${d.prob}%" else "", style = MaterialTheme.typography.labelMedium, color = p.accent,
+                    textAlign = TextAlign.Center, modifier = Modifier.width(40.dp),
+                )
+                Text("${d.min}°", style = MaterialTheme.typography.bodyMedium, color = p.muted, textAlign = TextAlign.End, modifier = Modifier.width(34.dp))
+                Canvas(Modifier.weight(1f).height(8.dp).padding(horizontal = 10.dp)) {
+                    val r = CornerRadius(size.height / 2)
+                    drawRoundRect(p.fg.copy(alpha = 0.12f), cornerRadius = r)
+                    val a = (d.min - lo) / span * size.width
+                    val b = maxOf((d.max - lo) / span * size.width, a + size.height)
+                    drawRoundRect(Brush.horizontalGradient(listOf(p.min, p.max), a, b), topLeft = Offset(a, 0f), size = Size(b - a, size.height), cornerRadius = r)
+                    if (i == 0 && now != null) {
+                        val x = ((now - lo) / span * size.width).coerceIn(0f, size.width)
+                        drawCircle(p.fg, size.height / 2 + 2.dp.toPx(), Offset(x, size.height / 2))
+                        drawCircle(p.max, size.height / 2, Offset(x, size.height / 2))
+                    }
+                }
+                Text("${d.max}°", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.width(34.dp))
             }
         }
     }

@@ -4,6 +4,9 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -90,11 +93,15 @@ private const val REFRESH_MS = 10 * 60_000L
 // Loads from the backend and refreshes every 10 min (the backend caches for 10 min, so faster would return the same).
 // Data lives here, above the tabs, so switching tabs never refetches. `coords` is null until the location arrives.
 // `onTheme` lets the host adjust system bar icons (Android) to the resolved theme.
+// `startTab` opens a tab on request (a widget tap); a new value switches to it.
 @Composable
-fun App(coords: Coords? = null, onTheme: (Theme) -> Unit = {}) {
-    val place = coords ?: DEFAULT_COORDS
+fun App(coords: Coords? = null, startTab: Tab? = null, onTheme: (Theme) -> Unit = {}) {
+    // Without a fix yet, the last place shown beats the default city.
+    val place = coords ?: remember { loadCoords() } ?: DEFAULT_COORDS
     val http = remember { HttpClient() }
     DisposableEffect(Unit) { onDispose { http.close() } }
+    var settings by remember { mutableStateOf(Settings.decode(loadText("settings"))) }
+    LaunchedEffect(place) { saveCoords(place) }
     var forecast by remember { mutableStateOf<Forecast?>(null) }
     var astro by remember { mutableStateOf<Astro?>(null) }
     var storms by remember { mutableStateOf(emptyList<Storm>()) }
@@ -109,21 +116,26 @@ fun App(coords: Coords? = null, onTheme: (Theme) -> Unit = {}) {
                     // Sun/moon and cyclones are optional: if they fail, the rest of the screen still works.
                     astro = runCatching { fetchAstro(http, place, f.timezone) }.getOrNull() ?: astro
                     storms = runCatching { fetchStorms(http, place) }.getOrDefault(storms)
+                    weatherUpdated()
                 }
                 .onFailure { failed = true }
             delay(REFRESH_MS)
         }
     }
-    AppContent(forecast, astro, storms, place, failed, onRetry = { retry++ }, onTheme = onTheme)
+    AppContent(
+        forecast, astro, storms, place, failed, settings = settings, startTab = startTab,
+        onSettings = { settings = it; saveText("settings", it.encode()); weatherUpdated() },
+        onRetry = { retry++ }, onTheme = onTheme,
+    )
 }
 
 @Composable
 fun AppContent(
     forecast: Forecast?, astro: Astro?, storms: List<Storm>, place: Coords, failed: Boolean,
+    settings: Settings = Settings(), startTab: Tab? = null, onSettings: (Settings) -> Unit = {},
     onRetry: () -> Unit = {}, onTheme: (Theme) -> Unit = {},
 ) {
-    // shortcut: theme mode and notification settings live in memory; persist them with the real data layer.
-    var mode by rememberSaveable { mutableStateOf(ThemeMode.Auto) }
+    val mode = settings.theme
     var clock by remember { mutableIntStateOf(minutesOfDay()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -138,9 +150,10 @@ fun AppContent(
     }
     LaunchedEffect(theme) { onTheme(theme) }
 
-    var tab by rememberSaveable { mutableStateOf(Tab.Ahora) }
-    var notify by remember { mutableStateOf(NotifySettings()) }
-    var showNotify by remember { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(startTab ?: Tab.Ahora) }
+    LaunchedEffect(startTab) { if (startTab != null) tab = startTab }
+    val notify = settings.notify
+    var showSettings by remember { mutableStateOf(false) }
 
     WeatherTheme(theme) {
         val p = LocalPalette.current
@@ -151,9 +164,9 @@ fun AppContent(
                 contentColor = p.fg,
                 topBar = {
                     Header(
-                        forecast, place, mode, notify.let { it.startEnd || it.radius || it.extreme || it.storms },
-                        onTheme = { mode = ThemeMode.entries[(mode.ordinal + 1) % 3] },
-                        onBell = { showNotify = true },
+                        forecast, place, settings, notify.let { it.startEnd || it.radius || it.extreme || it.storms },
+                        onTheme = { onSettings(settings.copy(theme = ThemeMode.entries[(mode.ordinal + 1) % 3])) },
+                        onSettings = { showSettings = true },
                     )
                 },
                 bottomBar = {
@@ -188,9 +201,9 @@ fun AppContent(
                 ) {
                     if (forecast == null) item("state") { LoadState(failed, onRetry) }
                     else when (tab) {
-                        Tab.Ahora -> now(forecast, storms)
-                        Tab.Horas -> hours(forecast)
-                        Tab.Dias -> days(forecast)
+                        Tab.Ahora -> now(forecast, storms, settings, onAllDays = { tab = Tab.Dias })
+                        Tab.Horas -> hours(forecast, settings)
+                        Tab.Dias -> days(forecast, settings)
                         Tab.Sol -> if (astro != null) sunMoon(astro) else item("astro") {
                             Card { Text("Los datos de sol y luna no están disponibles por ahora.", color = LocalPalette.current.muted) }
                         }
@@ -199,15 +212,16 @@ fun AppContent(
                 }
                 }
             }
-            if (showNotify) NotificationsSheet(notify, { notify = it }, { showNotify = false })
+            if (showSettings) SettingsSheet(settings, onSettings) { showSettings = false }
           }
         }
     }
 }
 
 @Composable
-private fun Header(f: Forecast?, place: Coords, mode: ThemeMode, notifyOn: Boolean, onTheme: () -> Unit, onBell: () -> Unit) {
+private fun Header(f: Forecast?, place: Coords, s: Settings, notifyOn: Boolean, onTheme: () -> Unit, onSettings: () -> Unit) {
     val p = LocalPalette.current
+    val mode = s.theme
     Row(
         Modifier.fillMaxWidth().background(p.gradient.first().copy(alpha = 0.96f)).statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -221,9 +235,9 @@ private fun Header(f: Forecast?, place: Coords, mode: ThemeMode, notifyOn: Boole
             Text("${place.lat}, ${place.lon}${f?.let { " · ${it.timezone}" } ?: ""}", style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (f != null) {
-            val s = sky(f.current.weatherCode, f.current.isDay)
-            WeatherIcon(s.icon, s.label, Modifier.size(32.dp))
-            Text("${f.current.temperature.f0()}°C", style = MaterialTheme.typography.bodyMedium)
+            val k = sky(f.current.weatherCode, f.current.isDay)
+            WeatherIcon(k.icon, k.label, Modifier.size(32.dp))
+            Text("${s.t(f.current.temperature)}${s.temp.label}", style = MaterialTheme.typography.bodyMedium)
         }
         IconButton(onClick = onTheme) {
             Icon(
@@ -231,9 +245,9 @@ private fun Header(f: Forecast?, place: Coords, mode: ThemeMode, notifyOn: Boole
                 "Tema: ${mode.label}", Modifier.size(20.dp),
             )
         }
-        IconButton(onClick = onBell) {
+        IconButton(onClick = onSettings) {
             Box {
-                Icon(Lucide.Bell, "Notificaciones", Modifier.size(20.dp))
+                Icon(Lucide.Sliders, "Ajustes", Modifier.size(20.dp))
                 if (notifyOn) Box(Modifier.size(8.dp).align(Alignment.TopEnd).clip(CircleShape).background(Color(0xFF0EA5E9)))
             }
         }
@@ -276,7 +290,7 @@ private fun LoadState(failed: Boolean, onRetry: () -> Unit) {
     }
 }
 
-private fun LazyListScope.now(f: Forecast, storms: List<Storm>) {
+private fun LazyListScope.now(f: Forecast, storms: List<Storm>, st: Settings, onAllDays: () -> Unit) {
     val cur = f.current
     val h = f.hourly
     val start = max(0, h.time.indexOfFirst { it.take(13) == cur.time.take(13) })
@@ -340,32 +354,39 @@ private fun LazyListScope.now(f: Forecast, storms: List<Storm>) {
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    WeatherIcon(s.icon, null, Modifier.size(96.dp))
-                    Text(s.label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    MascotScene(mascot(cur.weatherCode, cur.isDay, cur.temperature, f.air?.usAqi), Modifier.size(120.dp))
+                    Text(s.label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row {
-                        Text(cur.temperature.f0(), fontSize = 64.sp, fontWeight = FontWeight.Light, lineHeight = 64.sp, maxLines = 1, softWrap = false)
-                        Text("°C", fontSize = 24.sp, fontWeight = FontWeight.Light, modifier = Modifier.padding(top = 6.dp), maxLines = 1)
+                        Text("${st.t(cur.temperature)}", fontSize = 64.sp, fontWeight = FontWeight.Light, lineHeight = 64.sp, maxLines = 1, softWrap = false)
+                        Text(st.temp.label, fontSize = 24.sp, fontWeight = FontWeight.Light, modifier = Modifier.padding(top = 6.dp), maxLines = 1)
                     }
                     Row {
-                        Text("↑ ${today.max[0].f0()}°", color = p.max, style = MaterialTheme.typography.titleMedium)
+                        Text("↑ ${st.deg(today.max[0])}", color = p.max, style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.width(10.dp))
-                        Text("↓ ${today.min[0].f0()}°", color = p.min, style = MaterialTheme.typography.titleMedium)
+                        Text("↓ ${st.deg(today.min[0])}", color = p.min, style = MaterialTheme.typography.titleMedium)
+                    }
+                    f.air?.let { aq ->
+                        Text(
+                            "ICA ${aq.usAqi} · ${aqiShort(aq.usAqi)}", style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(top = 8.dp).clip(CircleShape).background(Color(aqiLevel(aq.usAqi).color).copy(alpha = 0.3f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
                     }
                 }
             }
-            Text("Sensación térmica ${cur.apparentTemperature.f1()}°", style = MaterialTheme.typography.bodyMedium, color = p.muted, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Text("Sensación térmica ${st.deg(cur.apparentTemperature)}", style = MaterialTheme.typography.bodyMedium, color = p.muted, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
 
     item("hourly") {
-        Card(title = "Previsión por horas") {
+        Card(title = "Próximas 24 horas") {
             HourlyStrip(
-                (start until start + 24).map { i ->
+                (start until minOf(start + 24, h.time.size)).map { i ->
                     HourItem(
-                        if (i == start) "Ahora" else h.time[i].drop(11), h.temperature[i].roundToInt(), sky(h.weatherCode[i], h.isDay[i]),
-                        h.precipitationProbability[i], h.windDirection[i], h.windSpeed[i].roundToInt(),
+                        if (i == start) "Ahora" else h.time[i].drop(11), st.t(h.temperature[i]), sky(h.weatherCode[i], h.isDay[i]),
+                        h.precipitationProbability[i], h.windDirection[i], st.windText(h.windSpeed[i]),
                     )
                 },
             )
@@ -373,22 +394,33 @@ private fun LazyListScope.now(f: Forecast, storms: List<Storm>) {
     }
 
     item("daily") {
-        Card(title = "Previsión diaria") { DailyChart(dayItems(f)) }
+        val days = dayItems(f, st)
+        Card(title = "Pronóstico de 5 días") {
+            DayRanges(days.take(5), st.t(cur.temperature))
+            if (days.size > 5) TextButton(onClick = onAllDays, modifier = Modifier.align(Alignment.End)) { Text("Ver los ${days.size} días") }
+        }
+    }
+
+    item("gauges") {
+        GaugeGrid(
+            GaugeData(
+                uv = cur.uvIndex, humidity = cur.humidity, dewPointC = cur.dewPoint, feelsC = cur.apparentTemperature, tempC = cur.temperature,
+                windKmh = cur.windSpeed, gustsKmh = cur.windGusts, windDeg = cur.windDirection, pressureHpa = cur.pressure,
+                pressureIn3hHpa = h.pressure.getOrNull(start + 3),
+                sunrise = today.sunrise[0].drop(11).ifEmpty { null }, sunset = today.sunset[0].drop(11).ifEmpty { null },
+                nowMin = cur.time.drop(11).let { (it.take(2).toIntOrNull() ?: 0) * 60 + (it.drop(3).take(2).toIntOrNull() ?: 0) },
+            ),
+            st,
+        )
     }
 
     item("conditions") {
-        Card(title = "Condiciones actuales") {
+        Card(title = "Más condiciones") {
             val rows = listOf(
-                Triple("wind", "Velocidad del viento", "${cur.windSpeed.f0()} km/h ${windDir(cur.windDirection)}"),
-                Triple("windsock", "Rachas de viento", "${cur.windGusts.f0()} km/h"),
-                Triple("humidity", "Humedad", "${cur.humidity}%"),
-                Triple("thermometer-colder", "Punto de rocío", "${cur.dewPoint.f0()}°"),
-                Triple("barometer", "Presión", "${cur.pressure.f0()} hPa"),
-                Triple(uvIcon(cur.uvIndex), "Índice UV", "${cur.uvIndex.f0()} ${uvLabel(cur.uvIndex)}"),
                 Triple("cloudy", "Nubosidad", "${cur.cloudCover}%"),
-                Triple("eye", "Visibilidad", "${(cur.visibility / 1000).f0()} km"),
-                Triple("raindrop", "Precipitación", "${cur.precipitation} mm"),
-                Triple("thermometer", "Sensación térmica", "${cur.apparentTemperature.f0()}°"),
+                Triple("eye", "Visibilidad", "${(cur.visibility / 1000).f0()} km"),
+                Triple("raindrop", "Precipitación", "${cur.precipitation} mm"),
+                Triple("thermometer-colder", "Punto de rocío", st.deg(cur.dewPoint)),
             )
             // Two columns need ~280 dp of card, or values like "6 Moderado" break mid-word; narrow phones get one.
             val cols = if (LocalScreenWidth.current < 344.dp) 1 else 2
@@ -420,15 +452,6 @@ private fun LazyListScope.now(f: Forecast, storms: List<Storm>) {
                         }
                     }
                 }
-            }
-        }
-    }
-
-    item("sun") {
-        Card {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SunTime("sunrise", "Amanecer", today.sunrise[0].drop(11), Modifier.weight(1f))
-                SunTime("sunset", "Atardecer", today.sunset[0].drop(11), Modifier.weight(1f), end = true)
             }
         }
     }
@@ -470,13 +493,13 @@ private fun SunTime(icon: String, label: String, time: String?, modifier: Modifi
     }
 }
 
-private fun dayItems(f: Forecast) = f.daily.time.mapIndexed { i, t ->
+private fun dayItems(f: Forecast, st: Settings) = f.daily.time.mapIndexed { i, t ->
     val d = f.daily
     DayItem(
         name = if (i == 0) "Hoy" else weekdayShort(t),
         date = "${t.substring(8, 10)}/${t.substring(5, 7)}",
         sky = sky(d.weatherCode[i]), night = sky(d.weatherCode[i], false),
-        max = d.max[i].roundToInt(), min = d.min[i].roundToInt(), prob = d.precipitationProbability[i],
+        max = st.t(d.max[i]), min = st.t(d.min[i]), prob = d.precipitationProbability[i],
     )
 }
 
@@ -531,7 +554,7 @@ private fun RowScope.Prob(prob: Int) {
     }
 }
 
-private fun LazyListScope.hours(f: Forecast) {
+private fun LazyListScope.hours(f: Forecast, st: Settings) {
     val h = f.hourly
     val start = max(0, h.time.indexOfFirst { it.take(13) == f.current.time.take(13) })
     items((start until start + 24).toList(), key = { h.time[it] }) { i ->
@@ -541,30 +564,31 @@ private fun LazyListScope.hours(f: Forecast) {
             detail = s.label,
             summary = { wide ->
                 Text(if (i == start) "Ahora" else h.time[i].drop(11), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(48.dp))
-                Text("${h.temperature[i].f0()}°", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(40.dp))
+                Text(st.deg(h.temperature[i]), style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(40.dp))
                 WeatherIcon(s.icon, s.label, Modifier.size(36.dp))
                 if (wide) Text(s.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 else Spacer(Modifier.weight(1f))
                 Prob(h.precipitationProbability[i])
             },
             stats = listOf(
-                Triple("thermometer", "Sensación", "${h.apparentTemperature[i].f0()}°"),
+                Triple("thermometer", "Sensación", st.deg(h.apparentTemperature[i])),
                 Triple("eye", "Visibilidad", "${(h.visibility[i] / 1000).f0()} km"),
-                Triple("barometer", "Presión", "${h.pressure[i].f0()} hPa"),
-                Triple("wind", "Viento", "${windDir(h.windDirection[i])} ${h.windSpeed[i].f0()} km/h"),
-                Triple("windsock", "Ráfagas", "${h.windGusts[i].f0()} km/h"),
+                Triple("barometer", "Presión", st.pressureText(h.pressure[i])),
+                Triple("wind", "Viento", "${windDir(h.windDirection[i])} ${st.windText(h.windSpeed[i])}"),
+                Triple("windsock", "Ráfagas", st.windText(h.windGusts[i])),
                 Triple(uvIcon(h.uvIndex[i]), "Índice UV", "${h.uvIndex[i].f0()} ${uvLabel(h.uvIndex[i])}"),
                 Triple("humidity", "Humedad", "${h.humidity[i]}%"),
-                Triple("thermometer-colder", "Punto de rocío", "${h.dewPoint[i].f0()}°"),
+                Triple("thermometer-colder", "Punto de rocío", st.deg(h.dewPoint[i])),
                 Triple("raindrop", "Precipitación", "${h.precipitation[i]} mm"),
             ),
         )
     }
 }
 
-private fun LazyListScope.days(f: Forecast) {
+private fun LazyListScope.days(f: Forecast, st: Settings) {
     val d = f.daily
-    itemsIndexed(dayItems(f), key = { i, _ -> d.time[i] }) { i, day ->
+    item("chart") { Card(title = "Máximas y mínimas") { DailyChart(dayItems(f, st)) } }
+    itemsIndexed(dayItems(f, st), key = { i, _ -> d.time[i] }) { i, day ->
         Expandable(
             initiallyOpen = i == 0,
             detail = day.sky.label,
@@ -582,8 +606,8 @@ private fun LazyListScope.days(f: Forecast) {
             stats = listOf(
                 Triple("humidity", "Humedad", "${d.humidityMean[i]}%"),
                 Triple("raindrop", "Precipitación", "${d.precipitationSum[i]} mm"),
-                Triple("wind", "Viento", "${windDir(d.windDirection[i])} ${d.windSpeedMax[i].f0()} km/h"),
-                Triple("windsock", "Ráfagas", "${d.windGustsMax[i].f0()} km/h"),
+                Triple("wind", "Viento", "${windDir(d.windDirection[i])} ${st.windText(d.windSpeedMax[i])}"),
+                Triple("windsock", "Ráfagas", st.windText(d.windGustsMax[i])),
                 Triple(uvIcon(d.uvIndexMax[i]), "Índice UV", "${d.uvIndexMax[i].f0()} ${uvLabel(d.uvIndexMax[i])}"),
                 Triple("sunrise", "Amanecer / atardecer", "${d.sunrise[i].drop(11)} / ${d.sunset[i].drop(11)}"),
             ),
@@ -633,11 +657,24 @@ private fun shortDate(iso: String): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NotificationsSheet(s: NotifySettings, onChange: (NotifySettings) -> Unit, onDismiss: () -> Unit) {
+private fun SettingsSheet(st: Settings, onSettings: (Settings) -> Unit, onDismiss: () -> Unit) {
     val p = LocalPalette.current
+    val s = st.notify
+    fun onChange(n: NotifySettings) = onSettings(st.copy(notify = n))
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-            Text("Notificaciones", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Text("Ajustes", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Section("Unidades")
+            Choice("Temperatura", TempUnit.entries, st.temp, { it.label }) { onSettings(st.copy(temp = it)) }
+            Choice("Viento", WindUnit.entries, st.wind, { it.label }) { onSettings(st.copy(wind = it)) }
+            Choice("Presión", PressureUnit.entries, st.pressure, { it.label }) { onSettings(st.copy(pressure = it)) }
+            Section("Apariencia")
+            Choice("Tema", ThemeMode.entries, st.theme, { it.label.replaceFirstChar { c -> c.uppercase() } }) { onSettings(st.copy(theme = it)) }
+            Section("Widgets")
+            ToggleRow(
+                "Actualizar de noche", "Los widgets también se actualizan de 23:00 a 07:00. Apágalo para ahorrar batería.", st.nightRefresh,
+            ) { onSettings(st.copy(nightRefresh = it)) }
+            Text("Notificaciones", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp).semantics { heading() })
             Section("Lluvia, nieve y granizo")
             ToggleRow("Hora de inicio y fin", "Aviso cuando vaya a empezar o terminar de llover en tu ubicación (próxima hora).", s.startEnd) { onChange(s.copy(startEnd = it)) }
             ToggleRow("Precipitación dentro del radio", "Aviso cuando llueva alrededor de tu ubicación.", s.radius) { onChange(s.copy(radius = it)) }
@@ -658,6 +695,17 @@ private fun NotificationsSheet(s: NotifySettings, onChange: (NotifySettings) -> 
                 "No son avisos oficiales; consulta siempre a Protección Civil y al Servicio Meteorológico Nacional.",
                 style = MaterialTheme.typography.bodySmall, color = p.muted, modifier = Modifier.padding(top = 4.dp),
             )
+        }
+    }
+}
+
+// A labeled row of chips, one selected (units, theme).
+@Composable
+private fun <T> Choice(label: String, options: List<T>, selected: T, text: (T) -> String, onSelect: (T) -> Unit) {
+    Column(Modifier.padding(vertical = 6.dp)) {
+        Text(label, fontWeight = FontWeight.Medium)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { o -> FilterChip(selected = o == selected, onClick = { onSelect(o) }, label = { Text(text(o)) }) }
         }
     }
 }

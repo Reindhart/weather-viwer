@@ -13,6 +13,9 @@
 	import WeatherIcon from '#lib/WeatherIcon.svelte';
 	import HourlyStrip from '#lib/HourlyStrip.svelte';
 	import DailyChart from '#lib/DailyChart.svelte';
+	import DayRanges from '#lib/DayRanges.svelte';
+	import Gauges from '#lib/Gauges.svelte';
+	import Penguin from '#lib/Penguin.svelte';
 	import SunMoon from '#lib/SunMoon.svelte';
 	import NotificationsDialog from '#lib/NotificationsDialog.svelte';
 	import { loadSettings, send } from '#lib/notify.ts';
@@ -20,6 +23,7 @@
 		ALERT_ICONS,
 		aqiLevel,
 		extremeAlerts,
+		mascot,
 		nearbyAlert,
 		nowcast,
 		rainAlert,
@@ -230,6 +234,32 @@
 		);
 	});
 	const AQI_MAX = 300;
+
+	const penguin = $derived(
+		cur ? mascot(cur.weather_code, !!cur.is_day, cur.temperature_2m, aq?.us_aqi) : null
+	);
+	const gauges = $derived.by(() => {
+		if (!f) return null;
+		const start = Math.max(
+			0,
+			f.hourly.time.findIndex((t: string) => t.slice(0, 13) === cur.time.slice(0, 13))
+		);
+		return {
+			uv: cur.uv_index,
+			humidity: cur.relative_humidity_2m,
+			dew: cur.dew_point_2m,
+			feels: cur.apparent_temperature,
+			temp: cur.temperature_2m,
+			windKmh: cur.wind_speed_10m,
+			gustsKmh: cur.wind_gusts_10m,
+			windDeg: cur.wind_direction_10m,
+			pressure: cur.pressure_msl,
+			pressureIn3h: f.hourly.pressure_msl[start + 3] ?? null,
+			sunrise: days[0].sunrise,
+			sunset: days[0].sunset,
+			nowMin: +cur.time.slice(11, 13) * 60 + +cur.time.slice(14, 16)
+		};
+	});
 </script>
 
 <svelte:head>
@@ -383,8 +413,8 @@
 					</div>
 					<div class="flex items-center justify-around py-2">
 						<div class="text-center">
-							<WeatherIcon name={now!.icon} label={now!.label} class="size-32" />
-							<p class="text-lg">{now!.label}</p>
+							<Penguin m={penguin!} class="size-36 shadow-lg shadow-black/10" />
+							<p class="mt-2 text-lg">{now!.label}</p>
 						</div>
 						<div class="text-center">
 							<p class="text-7xl font-light">
@@ -394,6 +424,15 @@
 								<span class="text-amber-600 dark:text-amber-400">↑ {days[0].max}°</span>
 								<span class="text-indigo-600 dark:text-indigo-300">↓ {days[0].min}°</span>
 							</p>
+							{#if aq}
+								{@const lvl = aqiLevel(aq.us_aqi)}
+								<p
+									class="mt-3 inline-flex items-center gap-1.5 rounded-full bg-fg/10 px-3 py-1 text-sm"
+								>
+									<span class="size-2 rounded-full" style:background={lvl.color}></span>
+									ICA {aq.us_aqi} · {lvl.label}
+								</p>
+							{/if}
 						</div>
 					</div>
 					<p class="text-center text-sm text-fg/70">
@@ -402,43 +441,33 @@
 				</div>
 
 				<div class="card">
-					<h2 class="card-title">Previsión por horas</h2>
+					<h2 class="card-title">Próximas 24 horas</h2>
 					<HourlyStrip {hours} />
 				</div>
 
 				<div class="card">
-					<h2 class="card-title">Previsión diaria</h2>
-					<DailyChart {days} />
+					<h2 class="card-title">Pronóstico de 5 días</h2>
+					<DayRanges days={days.slice(0, 5)} now={Math.round(cur.temperature_2m)} />
+					<button
+						class="mt-2 ml-auto block rounded-full px-3 py-1.5 text-sm font-medium text-sky-700 hover:bg-fg/10 dark:text-sky-300"
+						onclick={() => (tab = 'dias')}
+					>
+						Ver los {days.length} días
+					</button>
 				</div>
 
+				{#if gauges}<Gauges g={gauges} />{/if}
+
 				<div class="card">
-					<h2 class="card-title">Condiciones actuales</h2>
+					<h2 class="card-title">Más condiciones</h2>
 					<div class="grid grid-cols-2 gap-x-4 gap-y-4">
-						{@render cond(
-							'wind',
-							'Velocidad del viento',
-							`${Math.round(cur.wind_speed_10m)} km/h ${windDir(cur.wind_direction_10m)}`
-						)}
-						{@render cond('windsock', 'Rachas de viento', `${Math.round(cur.wind_gusts_10m)} km/h`)}
-						{@render cond('humidity', 'Humedad', `${cur.relative_humidity_2m}%`)}
-						{@render cond(
-							'thermometer-colder',
-							'Punto de rocío',
-							`${cur.dew_point_2m.toFixed(0)}°`
-						)}
-						{@render cond('barometer', 'Presión', `${cur.pressure_msl.toFixed(0)} hPa`)}
-						{@render cond(
-							uvIcon(cur.uv_index),
-							'Índice UV',
-							`${cur.uv_index.toFixed(0)} ${uvLabel(cur.uv_index)}`
-						)}
 						{@render cond('cloudy', 'Nubosidad', `${cur.cloud_cover}%`)}
 						{@render cond('eye', 'Visibilidad', `${(cur.visibility / 1000).toFixed(0)} km`)}
 						{@render cond('raindrop', 'Precipitación', `${cur.precipitation} mm`)}
 						{@render cond(
-							'thermometer',
-							'Sensación térmica',
-							`${cur.apparent_temperature.toFixed(0)}°`
+							'thermometer-colder',
+							'Punto de rocío',
+							`${cur.dew_point_2m.toFixed(0)}°`
 						)}
 					</div>
 				</div>
@@ -492,23 +521,6 @@
 						</div>
 					</div>
 				{/if}
-
-				<div class="card flex justify-between">
-					<div class="flex items-center gap-2">
-						<WeatherIcon name="sunrise" class="size-10" />
-						<div>
-							<p class="text-sm text-fg/60">Amanecer</p>
-							<p class="text-xl">{days[0].sunrise}</p>
-						</div>
-					</div>
-					<div class="flex items-center gap-2 text-right">
-						<div>
-							<p class="text-sm text-fg/60">Atardecer</p>
-							<p class="text-xl">{days[0].sunset}</p>
-						</div>
-						<WeatherIcon name="sunset" class="size-10" />
-					</div>
-				</div>
 			{:else if tab === 'horas'}
 				{#each hours as h (h.time)}
 					<details class="card">
@@ -541,6 +553,10 @@
 					</details>
 				{/each}
 			{:else if tab === 'dias'}
+				<div class="card">
+					<h2 class="card-title">Máximas y mínimas</h2>
+					<DailyChart {days} />
+				</div>
 				{#each days as d, i (d.date)}
 					<details class="card" open={i === 0}>
 						<summary class="flex items-center gap-3">

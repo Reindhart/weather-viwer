@@ -8,12 +8,66 @@ use axum::{
 use redis::{AsyncCommands, aio::ConnectionManager};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 struct AppState {
     http: reqwest::Client,
     redis: Option<ConnectionManager>,
+    mem: Arc<Mutex<MemCache>>,
     owm_key: Option<String>,
+}
+
+// In-process cache in front of Redis: hot keys stop costing Redis bandwidth (Upstash free tier: 10 GB/month).
+const MEM_CAP: usize = 48 * 1024 * 1024;
+// How long a value read back from Redis stays in memory (its real TTL is not fetched).
+const MEM_FROM_REDIS: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct MemCache {
+    map: HashMap<String, (Instant, Arc<[u8]>)>,
+    bytes: usize,
+}
+
+impl MemCache {
+    fn get(&mut self, key: &str) -> Option<Arc<[u8]>> {
+        let (until, value) = self.map.get(key)?;
+        if *until > Instant::now() {
+            return Some(value.clone());
+        }
+        self.remove(key);
+        None
+    }
+
+    fn put(&mut self, key: &str, value: Arc<[u8]>, ttl: Duration) {
+        if value.len() > MEM_CAP / 8 {
+            return;
+        }
+        self.remove(key);
+        self.bytes += value.len();
+        self.map
+            .insert(key.to_string(), (Instant::now() + ttl, value));
+        if self.bytes > MEM_CAP {
+            // Drop the entries closest to expiring until back under 3/4 of the cap.
+            let mut by_expiry: Vec<(Instant, String)> =
+                self.map.iter().map(|(k, (t, _))| (*t, k.clone())).collect();
+            by_expiry.sort();
+            for (_, k) in by_expiry {
+                if self.bytes <= MEM_CAP * 3 / 4 {
+                    break;
+                }
+                self.remove(&k);
+            }
+        }
+    }
+
+    fn remove(&mut self, key: &str) {
+        if let Some((_, v)) = self.map.remove(key) {
+            self.bytes -= v.len();
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -43,15 +97,38 @@ const WEATHER_TTL: u64 = 600;
 const TILE_TTL: u64 = 900;
 
 async fn cache_get(state: &AppState, key: &str) -> Option<Vec<u8>> {
+    if let Some(hit) = state.mem.lock().unwrap().get(key) {
+        return Some(hit.to_vec());
+    }
     let mut con = state.redis.clone()?;
-    con.get(key)
+    let hit: Vec<u8> = con
+        .get(key)
         .await
         .inspect_err(|e| tracing::warn!("redis get: {e}"))
         .ok()
-        .flatten()
+        .flatten()?;
+    state
+        .mem
+        .lock()
+        .unwrap()
+        .put(key, hit.as_slice().into(), MEM_FROM_REDIS);
+    Some(hit)
 }
 
+// `shared: false` keeps the value in this process only (big, short-lived things like map tiles).
 async fn cache_set(state: &AppState, key: &str, value: &[u8], ttl: u64) {
+    cache_put(state, key, value, ttl, true).await
+}
+
+async fn cache_put(state: &AppState, key: &str, value: &[u8], ttl: u64, shared: bool) {
+    state
+        .mem
+        .lock()
+        .unwrap()
+        .put(key, value.into(), Duration::from_secs(ttl));
+    if !shared {
+        return;
+    }
     if let Some(mut con) = state.redis.clone() {
         let _: Result<(), _> = con
             .set_ex(key, value, ttl)
@@ -194,7 +271,9 @@ async fn owm_tile(
                 .await
                 .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?
                 .to_vec();
-            cache_set(&state, &key, &bytes, TILE_TTL).await;
+            // Tiles are ~45 KB each and a pan loads dozens: keeping them out of Redis saves most of its bandwidth.
+            // shortcut: per-process only, so each instance refetches from OpenWeather; share via Redis if scaled out.
+            cache_put(&state, &key, &bytes, TILE_TTL, false).await;
             bytes
         }
     };
@@ -544,6 +623,7 @@ async fn main() {
             .build()
             .unwrap(),
         redis,
+        mem: Arc::default(),
         owm_key,
     };
     let app = Router::new()
@@ -627,6 +707,29 @@ mod tests {
         let names: Vec<_> = near.iter().map(|s| s["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["LUIS", "ERICK"]);
         assert_eq!(near[0]["wind_kmh"], 150.0);
+    }
+
+    #[test]
+    fn mem_cache_expires_and_stays_under_cap() {
+        let mut m = MemCache::default();
+        m.put("a", vec![1u8; 10].into(), Duration::from_secs(60));
+        assert_eq!(m.get("a").as_deref(), Some(&[1u8; 10][..]));
+        m.put("old", vec![0u8; 4].into(), Duration::ZERO);
+        assert!(m.get("old").is_none());
+        assert_eq!(m.bytes, 10);
+        // Fill past the cap: the soonest-expiring entries go first, "keep" survives.
+        let chunk = MEM_CAP / 10;
+        m.put("keep", vec![0u8; chunk].into(), Duration::from_secs(3600));
+        for i in 0..12 {
+            m.put(
+                &format!("k{i}"),
+                vec![0u8; chunk].into(),
+                Duration::from_secs(60 + i),
+            );
+        }
+        assert!(m.bytes <= MEM_CAP);
+        assert!(m.get("keep").is_some());
+        assert!(m.get("k0").is_none());
     }
 
     #[test]
