@@ -1,0 +1,13 @@
+# Diagnostic image: same build as Dockerfile, but serves backend/probe.rs (only `/` and `/health`).
+# On Koyeb set Dockerfile location to `backend/Dockerfile.probe`; switch back to `backend/Dockerfile` after.
+FROM rust:1-slim-bookworm AS builder
+COPY . /src
+RUN if [ -f /src/backend/Cargo.toml ]; then mv /src/backend /app; else mv /src /app; fi
+WORKDIR /app
+RUN cp probe.rs src/main.rs && cargo build --release --locked
+
+FROM debian:bookworm-slim
+COPY --from=builder /app/target/release/backend /usr/local/bin/backend
+ENV PORT=8000
+EXPOSE 8000
+CMD ["backend"]
