@@ -2,6 +2,7 @@
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import WeatherIcon from './WeatherIcon.svelte';
 	import { MOON_PHASES } from './weather';
+	import { api } from './api';
 
 	// Sun and moon data come from the backend (/api/astro, Solunatus) for the location's own timezone.
 	let { lat, lon, timezone }: { lat: number; lon: number; timezone: string } = $props();
@@ -26,7 +27,7 @@
 			tz: timezone,
 			...(date && { date })
 		});
-		const res = await fetch(`/api/astro?${q}`);
+		const res = await fetch(api(`/api/astro?${q}`));
 		if (!res.ok) throw new Error(await res.text());
 		return (await res.json()) as Astro;
 	};

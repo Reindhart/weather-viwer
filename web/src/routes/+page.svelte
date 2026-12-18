@@ -19,6 +19,7 @@
 	import SunMoon from '#lib/SunMoon.svelte';
 	import NotificationsDialog from '#lib/NotificationsDialog.svelte';
 	import { loadSettings, send } from '#lib/notify.ts';
+	import { api } from '#lib/api.ts';
 	import {
 		ALERT_ICONS,
 		aqiLevel,
@@ -62,7 +63,7 @@
 		place = p;
 		try {
 			const [res, s] = await Promise.all([
-				fetch(`/api/weather?lat=${p.lat}&lon=${p.lon}`),
+				fetch(api(`/api/weather?lat=${p.lat}&lon=${p.lon}`)),
 				loadStorms(p)
 			]);
 			if (!res.ok) throw new Error(await res.text());
@@ -81,7 +82,7 @@
 			if (msg) send(msg);
 		}
 		if (notify.radius) {
-			const res = await fetch(`/api/nearby?lat=${place.lat}&lon=${place.lon}&km=${notify.km}`);
+			const res = await fetch(api(`/api/nearby?lat=${place.lat}&lon=${place.lon}&km=${notify.km}`));
 			if (res.ok) {
 				const n = await res.json();
 				const msg = nearbyAlert(n.points, n.km);
@@ -98,7 +99,7 @@
 	// Optional: without the cyclone provider the page keeps working with an empty list.
 	async function loadStorms(p: typeof DEFAULT): Promise<Storm[]> {
 		try {
-			const res = await fetch(`/api/storms?lat=${p.lat}&lon=${p.lon}`);
+			const res = await fetch(api(`/api/storms?lat=${p.lat}&lon=${p.lon}`));
 			return res.ok ? ((await res.json()) as { storms: Storm[] }).storms : [];
 		} catch {
 			return [];

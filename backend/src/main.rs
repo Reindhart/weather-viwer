@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::{StatusCode, header},
+    http::{HeaderValue, Method, StatusCode, header},
     response::IntoResponse,
     routing::get,
 };
@@ -11,6 +11,24 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tower_http::cors::{AllowOrigin, CorsLayer};
+
+// "https://a.com, https://b.com/" → exact origins (scheme + host [+ port], no path); malformed entries are skipped.
+fn cors_origins(raw: &str) -> Vec<HeaderValue> {
+    raw.split(',')
+        .map(|o| o.trim().trim_end_matches('/'))
+        .filter(|o| !o.is_empty())
+        .filter_map(|o| {
+            let ok = (o.starts_with("https://") || o.starts_with("http://"))
+                && !o.split_once("://").unwrap().1.contains('/');
+            if !ok {
+                tracing::warn!("CORS_ORIGINS: origen inválido ignorado: {o}");
+                return None;
+            }
+            HeaderValue::from_str(o).ok()
+        })
+        .collect()
+}
 
 #[derive(Clone)]
 struct AppState {
@@ -634,6 +652,20 @@ async fn main() {
         .route("/api/storms", get(storms))
         .route("/api/places", get(places))
         .with_state(state);
+    // Only the web client needs CORS (native apps don't send Origin checks); in dev it goes through Vite's proxy.
+    let origins = cors_origins(&std::env::var("CORS_ORIGINS").unwrap_or_default());
+    let app = if origins.is_empty() {
+        tracing::info!("CORS_ORIGINS vacía: solo peticiones del mismo origen o de apps nativas");
+        app
+    } else {
+        tracing::info!("CORS permitido para: {origins:?}");
+        app.layer(
+            CorsLayer::new()
+                .allow_origin(AllowOrigin::list(origins))
+                .allow_methods([Method::GET])
+                .max_age(Duration::from_secs(86_400)),
+        )
+    };
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
@@ -707,6 +739,20 @@ mod tests {
         let names: Vec<_> = near.iter().map(|s| s["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["LUIS", "ERICK"]);
         assert_eq!(near[0]["wind_kmh"], 150.0);
+    }
+
+    #[test]
+    fn cors_origins_parses_and_skips_bad_entries() {
+        assert_eq!(
+            cors_origins(
+                " https://clima.example.com/ ,http://localhost:5173, ftp://x, https://a.com/path,"
+            ),
+            [
+                HeaderValue::from_static("https://clima.example.com"),
+                HeaderValue::from_static("http://localhost:5173")
+            ]
+        );
+        assert!(cors_origins("").is_empty());
     }
 
     #[test]

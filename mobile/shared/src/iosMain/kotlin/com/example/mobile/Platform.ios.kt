@@ -22,3 +22,6 @@ actual fun saveText(name: String, text: String) = NSUserDefaults.standardUserDef
 
 // shortcut: no iOS widgets yet (WidgetKit needs Swift), so nothing to refresh; wire it when iOS is in scope.
 actual fun weatherUpdated() = Unit
+
+// shortcut: iOS always uses the deployed backend; read Platform.isDebugBinary when iOS is in scope.
+actual fun isDebugBuild(): Boolean = false

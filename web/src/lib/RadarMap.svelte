@@ -5,6 +5,7 @@
 	import { Lock, Pause, Play } from '@lucide/svelte';
 	import MapLegend from './MapLegend.svelte';
 	import { RAIN_LEVELS } from './legend';
+	import { API_BASE, api } from './api';
 
 	let {
 		lat,
@@ -84,7 +85,8 @@
 		for (const id of OWM) {
 			m.addSource(id, {
 				type: 'raster',
-				tiles: [`${location.origin}/api/tiles/${id}/{z}/{x}/{y}.png`],
+				// MapLibre needs an absolute URL: the backend's in production, this origin (Vite proxy) in dev.
+				tiles: [`${API_BASE || location.origin}/api/tiles/${id}/{z}/{x}/{y}.png`],
 				tileSize: 256,
 				maxzoom: 12,
 				attribution: 'OpenWeather'
@@ -162,7 +164,7 @@
 		});
 		loadFrames(m, () => styleLoaded);
 		// One probe tells whether the OpenWeather key works, instead of a wall of tile errors.
-		fetch('/api/tiles/clouds_new/0/0/0.png').then(
+		fetch(api('/api/tiles/clouds_new/0/0/0.png')).then(
 			(r) => (owmDown = !r.ok),
 			() => (owmDown = true)
 		);

@@ -13,6 +13,9 @@ expect fun saveText(name: String, text: String)
 // Fresh weather reached the app: home-screen widgets redraw (Android).
 expect fun weatherUpdated()
 
+// Debug build (local backend) or release (deployed backend); see API_BASE.
+expect fun isDebugBuild(): Boolean
+
 // Last place the app showed, so the widgets forecast the same spot.
 fun saveCoords(c: Coords) = saveText("coords", "${c.lat};${c.lon};${c.label}")
 

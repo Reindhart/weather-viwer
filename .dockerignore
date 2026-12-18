@@ -1,0 +1,6 @@
+# Context = repo root (Koyeb builds backend/Dockerfile from here). Only backend/ is needed; secrets never go in.
+*
+!backend/
+backend/target
+backend/.env
+backend/.env.*

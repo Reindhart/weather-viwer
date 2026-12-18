@@ -116,6 +116,10 @@ PROD_REDIS_URL=rediss://default:tu_token@us1-xyz.upstash.io:6379
 # Opcional: capas de nubes, temperatura, viento y presión del mapa (OpenWeather, plan gratuito).
 OPENWEATHER_API_KEY=
 
+# Orígenes de la web que pueden llamar a la API desde el navegador, separados por coma. Vacío en desarrollo
+# (Vite hace proxy); en producción, el dominio de la web, p. ej. https://clima.tudominio.com
+CORS_ORIGINS=
+
 PORT=8080
 
 ```
@@ -127,8 +131,18 @@ memoria, así que las peticiones repetidas no gastan el ancho de banda de Upstas
 10 GB al mes). Los tiles de OpenWeather (~45 KB cada uno) solo se guardan en memoria. Medidas de referencia:
 `/api/weather` ~23 KB (10 min de TTL), `/api/astro` ~6 KB.
 
-**Despliegue en Koyeb.** El `Dockerfile` está en `backend/` y espera esa carpeta como contexto: en el servicio,
-pon *Work directory* = `backend` (si el contexto es la raíz del repo, `cargo build` no encuentra `Cargo.toml`).
+**URL del backend en cada cliente.** Producción: `https://limited-clarine-penguinapple-6c2982b8.cloud.mistral.run`.
+
+| Cliente | Desarrollo | Producción | Dónde se cambia |
+| :--- | :--- | :--- | :--- |
+| Web | relativa (`/api`, proxy de Vite) | `pnpm build` usa `VITE_API_BASE` | `web/.env.production` |
+| Android | build *debug* → `localhost:8080` (`adb reverse`) | build *release* → producción | `API_PROD` en `mobile/shared/.../Api.kt` |
+| Escritorio | `cargo run` → `localhost:8080` | `cargo build --release` → producción | `desktop/src/api.rs`, o `WEATHER_API_BASE` al compilar |
+
+La imagen escucha en el puerto `8000` (`ENV PORT=8000` en el `Dockerfile`), que es al que reenvía el servidor.
+
+**Despliegue en Koyeb.** *Dockerfile location* = `backend/Dockerfile`. Funciona con el contexto en la raíz del
+repo (lo que usa Koyeb; el `.dockerignore` de la raíz deja pasar solo `backend/`) o en `backend/`.
 La imagen ya define `APP_ENV=production`; en Koyeb solo faltan los secretos `PROD_REDIS_URL` y
 `OPENWEATHER_API_KEY` como variables del servicio. `PORT` lo pone Koyeb. `.env` y `target/` quedan fuera de la
 imagen por `.dockerignore`. Conviene que Upstash esté en `us-east-1`, cerca de Washington.
@@ -250,7 +264,8 @@ las reglas de repetición de notificaciones (`notify.rs`). Los iconos Meteocons 
 
 ## 6. Pendientes
 
-- **URLs de producción en los clientes.** Hoy apuntan al backend local: la web, por el proxy de Vite (`web/vite.config.ts`), y la app móvil, a `http://localhost:8080` (`API_BASE` en `mobile/shared/.../Api.kt`, vía `adb reverse`), y el escritorio, a la misma dirección (`API_BASE` en `desktop/src/api.rs`). Antes de publicar hay que usar la URL del backend desplegado (Fly.io) por build/entorno y quitar el permiso de HTTP sin cifrar de `network_security_config.xml`.
+- **Dominio de la web en producción.** Cuando la web tenga dominio, agrégalo a `CORS_ORIGINS` en el backend
+  desplegado; sin eso el navegador rechaza las respuestas (las apps nativas no usan CORS).
 - **Escritorio fuera de Windows.** Ubicación automática, bandeja, notificaciones y el estilo de los widgets (acrílico, opacidad, barra de tareas) usan APIs de Windows (crates `windows` y `tray-icon`); en Linux y macOS queda el buscador y, al cerrar la ventana, la app termina. La compilación para esas plataformas no se ha probado.
 - **Unidades en web y escritorio.** El pingüino, los medidores, la gráfica de 24 h y los rangos de 5 días ya
   están en las tres apps, pero solo Android permite cambiar unidades (°F, m/s, inHg…). Las notificaciones

@@ -18,6 +18,8 @@ Thumbs.db
 .env.*
 !.env.example
 !.env.test
+# Public backend URL for `pnpm build`, no secrets in it.
+!.env.production
 
 # Vite
 vite.config.js.timestamp-*

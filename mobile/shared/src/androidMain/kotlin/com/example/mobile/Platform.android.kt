@@ -3,6 +3,7 @@ package com.example.mobile
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import java.io.File
 import java.util.Calendar
 
@@ -30,6 +31,11 @@ actual fun saveText(name: String, text: String) {
 
 // The widget receivers (in :androidApp) listen for this action; the shared module can't name their classes.
 const val ACTION_REFRESH_WIDGETS = "com.example.mobile.action.REFRESH_WIDGETS"
+
+// The app's own debuggable flag (debug buildType), so the shared module needs no BuildConfig.
+// Before initPlatform it answers release: the deployed backend is the safe default.
+actual fun isDebugBuild(): Boolean =
+    (appContext?.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
 actual fun weatherUpdated() {
     val c = appContext ?: return

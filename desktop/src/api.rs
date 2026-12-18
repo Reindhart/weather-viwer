@@ -7,8 +7,13 @@ use crate::weather::Storm;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-// shortcut: dev-only address (backend from `cargo run` on this PC); read the deployed URL per build before release.
-pub const API_BASE: &str = "http://localhost:8080";
+// `cargo run` talks to the backend on this PC, `cargo build --release` to the deployed one.
+// WEATHER_API_BASE at build time overrides both (e.g. a staging server).
+pub const API_BASE: &str = match option_env!("WEATHER_API_BASE") {
+    Some(url) => url,
+    None if cfg!(debug_assertions) => "http://localhost:8080",
+    None => "https://limited-clarine-penguinapple-6c2982b8.cloud.mistral.run",
+};
 const RAINVIEWER_URL: &str = "https://api.rainviewer.com/public/weather-maps.json";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
