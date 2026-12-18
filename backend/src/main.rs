@@ -665,6 +665,9 @@ async fn main() {
         // Nominatim's usage policy requires an identifying User-Agent.
         http: reqwest::Client::builder()
             .user_agent("weather-viewer/0.1")
+            // A hung provider (GDACS can take >100 s) must not hold a request open forever.
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap(),
         redis,
@@ -672,6 +675,9 @@ async fn main() {
         owm_key,
     };
     let app = Router::new()
+        // Health checks (Koyeb's HTTP check defaults to `/`): a 404 here gets the instance restarted.
+        .route("/", get(|| async { "ok" }))
+        .route("/health", get(|| async { "ok" }))
         .route("/api/weather", get(weather))
         .route("/api/tiles/{layer}/{z}/{x}/{y}", get(owm_tile))
         .route("/api/nearby", get(nearby))
