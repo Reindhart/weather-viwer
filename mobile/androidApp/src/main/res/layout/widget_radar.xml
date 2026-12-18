@@ -8,6 +8,7 @@
 
     <ImageView
         android:id="@+id/map"
+        android:src="@drawable/pv_radar"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:contentDescription="Radar de lluvia"
@@ -21,7 +22,8 @@
         android:padding="16dp"
         android:text="Cargando radar…"
         android:textColor="@color/widget_muted"
-        android:textSize="13sp" />
+        android:textSize="13sp"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/time"

@@ -2,7 +2,8 @@
 <!-- 2×2: tonight's moon drawn with its lit share, phase name and illumination. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
-    style="@style/WidgetRoot"
+    style="@style/SkyRoot"
+    android:background="@drawable/wbg_clear_night"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:gravity="center_horizontal"
@@ -11,6 +12,7 @@
 
     <ImageView
         android:id="@+id/moon"
+        android:src="@drawable/pv_moon"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -24,7 +26,7 @@
         android:layout_marginTop="6dp"
         android:maxLines="1"
         android:text="Gibosa creciente"
-        android:textColor="@color/widget_fg"
+        android:textColor="@color/sky_fg"
         android:textSize="14sp"
         android:textStyle="bold" />
 
@@ -34,7 +36,7 @@
         android:layout_height="wrap_content"
         android:maxLines="1"
         android:text="Iluminación 82 %"
-        android:textColor="@color/widget_muted"
+        android:textColor="@color/sky_muted"
         android:textSize="12sp" />
 
     <TextView
@@ -43,6 +45,6 @@
         android:layout_height="wrap_content"
         android:maxLines="1"
         android:text="Llena el 24 dic"
-        android:textColor="@color/widget_muted"
+        android:textColor="@color/sky_muted"
         android:textSize="11sp" />
 </LinearLayout>

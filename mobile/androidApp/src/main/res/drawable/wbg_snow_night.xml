@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget sky (snow_night), top to bottom. Mirrors Art.WIDGET_SKY; deep enough for white text. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="24dp" />
+    <gradient android:angle="270" android:startColor="#1E3A6E" android:endColor="#3D5F94" />
+</shape>

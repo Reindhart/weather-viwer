@@ -462,6 +462,7 @@ fn distance_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 const GDACS_TC_URL: &str =
     "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=TC";
 const STORMS_TTL: u64 = 1800;
+const STORMS_DOWN_TTL: u64 = 300;
 const STORM_RADIUS_KM: f64 = 1000.0;
 
 // Active tropical cyclones (GDACS: UN/EU, global, no key) within STORM_RADIUS_KM, nearest first.
@@ -480,15 +481,30 @@ async fn storms(
     {
         Some(hit) => hit,
         None => {
-            let res = fetch_json(&state.http, GDACS_TC_URL, &[])
-                .await
-                .map_err(|e| {
-                    tracing::warn!("gdacs: {e}");
-                    (
-                        StatusCode::BAD_GATEWAY,
-                        "proveedor de ciclones no disponible".to_string(),
-                    )
-                })?;
+            let down = || {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    "proveedor de ciclones no disponible".to_string(),
+                )
+            };
+            // GDACS hangs or drops connections now and then: after a failure it rests a few minutes,
+            // or every request would wait out the client timeout and log the same warning again.
+            if cache_get(&state, "storms:down").await.is_some() {
+                return Err(down());
+            }
+            let res = match fetch_json(&state.http, GDACS_TC_URL, &[]).await {
+                Ok(v) => v,
+                Err(e) => {
+                    let cause =
+                        std::error::Error::source(&e).map_or(String::new(), |s| format!(" ({s})"));
+                    tracing::warn!(
+                        "gdacs: {e}{cause}; se reintenta en {} min",
+                        STORMS_DOWN_TTL / 60
+                    );
+                    cache_put(&state, "storms:down", b"1", STORMS_DOWN_TTL, false).await;
+                    return Err(down());
+                }
+            };
             cache_set(&state, key, &serde_json::to_vec(&res).unwrap(), STORMS_TTL).await;
             res
         }

@@ -13,4 +13,73 @@
         <item name="android:background">@drawable/widget_bg</item>
         <item name="android:clipToOutline">true</item>
     </style>
+
+    <!-- Widgets on the weather sky: the code swaps the background by weather and time (Render.skyBg);
+         the clear-day sky is what the launcher's picker shows. -->
+    <style name="SkyRoot" parent="WidgetRoot">
+        <item name="android:background">@drawable/wbg_clear_day</item>
+    </style>
+
+    <!-- Hour and day cells. The cell_* layouts and the picker's sample cells share these. -->
+    <style name="CellCol">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center_horizontal</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="CellLabel">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/sky_muted</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="CellIcon">
+        <item name="android:layout_width">32dp</item>
+        <item name="android:layout_height">32dp</item>
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:layout_marginBottom">2dp</item>
+    </style>
+
+    <style name="CellValue" parent="CellLabel">
+        <item name="android:textColor">@color/sky_fg</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="DayRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+
+    <style name="DayRowName" parent="CellValue">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <style name="DayRowIcon">
+        <item name="android:layout_width">26dp</item>
+        <item name="android:layout_height">26dp</item>
+    </style>
+
+    <style name="DayRowProb" parent="CellLabel">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/sky_accent</item>
+    </style>
+
+    <style name="DayRowMax" parent="CellValue">
+        <item name="android:layout_width">36dp</item>
+        <item name="android:gravity">end</item>
+    </style>
+
+    <style name="DayRowMin" parent="DayRowMax">
+        <item name="android:textColor">@color/sky_muted</item>
+    </style>
 </resources>

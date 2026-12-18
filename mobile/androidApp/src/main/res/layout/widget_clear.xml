@@ -15,6 +15,7 @@
 
         <ImageView
             android:id="@+id/icon"
+            android:src="@drawable/pv_clear_day"
             android:layout_width="60dp"
             android:layout_height="60dp"
             android:importantForAccessibility="no" />
@@ -33,7 +34,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Nublado | ICA 42"
+                android:text="Despejado | ICA 42"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
@@ -65,7 +66,7 @@
             android:fontFamily="sans-serif-light"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:text="17°"
+            android:text="24°"
             android:textSize="54sp" />
     </LinearLayout>
 
@@ -75,5 +76,27 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:gravity="center_vertical"
-        android:orientation="horizontal" />
+        android:orientation="horizontal">
+        <!-- Sample cells for the launcher's picker; the code replaces them. -->
+        <LinearLayout style="@style/CellCol">
+            <TextView style="@style/WidgetClearText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Hoy" android:textSize="12sp" />
+            <ImageView style="@style/CellIcon" android:src="@drawable/pv_clear_day" />
+            <TextView style="@style/WidgetClearText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="27°/16°" android:textSize="13sp" />
+        </LinearLayout>
+        <LinearLayout style="@style/CellCol">
+            <TextView style="@style/WidgetClearText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Mañana" android:textSize="12sp" />
+            <ImageView style="@style/CellIcon" android:src="@drawable/pv_partly_cloudy_day" />
+            <TextView style="@style/WidgetClearText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="28°/17°" android:textSize="13sp" />
+        </LinearLayout>
+        <LinearLayout style="@style/CellCol">
+            <TextView style="@style/WidgetClearText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Sáb" android:textSize="12sp" />
+            <ImageView style="@style/CellIcon" android:src="@drawable/pv_overcast_day" />
+            <TextView style="@style/WidgetClearText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="25°/15°" android:textSize="13sp" />
+        </LinearLayout>
+        <LinearLayout style="@style/CellCol">
+            <TextView style="@style/WidgetClearText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Dom" android:textSize="12sp" />
+            <ImageView style="@style/CellIcon" android:src="@drawable/pv_rain" />
+            <TextView style="@style/WidgetClearText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="22°/14°" android:textSize="13sp" />
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>

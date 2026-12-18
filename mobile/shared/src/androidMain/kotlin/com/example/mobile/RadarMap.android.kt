@@ -101,7 +101,8 @@ private class RadarController(context: Context, private val lat: Double, private
         s.frames.forEachIndexed { j, f ->
             val id = "radar-${f.time}"
             if (st.getSource(id) == null) {
-                st.addSource(RasterSource(id, TileSet("2.2.0", radarTileUrl(s.host, f)).apply { maxZoom = 7f; attribution = "RainViewer" }, 256))
+                // 512 px images in 256-unit tiles: twice the pixels on high-density screens (the web uses 256 at ~1×).
+                st.addSource(RasterSource(id, TileSet("2.2.0", radarTileUrl(s.host, f, 512)).apply { maxZoom = 7f; attribution = "RainViewer" }, 256))
                 // Every frame is loaded up front and shown by opacity, so playback doesn't wait for tiles.
                 st.addLayerBelow(RasterLayer(id, id).withProperties(rasterOpacity(0f), rasterFadeDuration(0f)), "me")
             }

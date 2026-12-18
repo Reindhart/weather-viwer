@@ -22,11 +22,12 @@
             android:fontFamily="sans-serif-light"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:text="17°"
+            android:text="24°"
             android:textSize="40sp" />
 
         <ImageView
             android:id="@+id/icon"
+            android:src="@drawable/pv_clear_day"
             android:layout_width="34dp"
             android:layout_height="34dp"
             android:layout_marginStart="6dp"
@@ -40,7 +41,7 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="Nublado | ICA 42"
+        android:text="Despejado | ICA 42"
         android:textSize="13sp" />
 
     <TextView

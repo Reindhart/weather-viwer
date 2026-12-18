@@ -190,12 +190,16 @@ dormido de noche. Debajo: 24 h con temperatura y viento, 5 días con barras de r
 sensación, brújula de viento, amanecer/atardecer, presión) y "Ajustes" (unidades de temperatura, viento y presión,
 tema, actualizar widgets de noche, notificaciones), guardados en `filesDir/settings.txt`.
 
-**Widgets de pantalla de inicio (Android):** 12 tipos con `RemoteViews` (sin Glance ni WorkManager):
+**Widgets de pantalla de inicio (Android):** 14 tipos con `RemoteViews` (sin Glance ni WorkManager):
 pronóstico completo, resumen, compacto, por horas, por días, transparente (dos tamaños), fase de la luna, sol y
-luna, pingüino, pingüino y horas, y radar con botones de zoom, reproducir y actualizar (MapLibre `MapSnapshotter`
-+ tiles de RainViewer). Se refrescan cada 30 min y cada vez que la app descarga datos; sin red usan la última
-respuesta guardada. Siguen el modo claro/oscuro del sistema, no el tema de la app. En Xiaomi/HyperOS conviene
-activar *Inicio automático* para la app, o el sistema puede frenar las actualizaciones en segundo plano.
+luna, pingüino, pingüino y horas, glaciar, glaciar y horas, y radar con botones de zoom, reproducir y actualizar
+(MapLibre `MapSnapshotter` + tiles de RainViewer). Se refrescan cada 30 min y cada vez que la app descarga datos;
+sin red usan la última respuesta guardada. Los de clima van sobre un cielo según el clima y la hora (degradados
+`res/drawable/wbg_*.xml`, mismos colores que `Art.widgetSky`); el pingüino y el glaciar se dibujan en código
+(`Art.kt`). Sol y luna sigue el modo claro/oscuro del sistema. En el selector de widgets cada uno muestra una vista
+previa con datos de ejemplo: celdas de muestra en los layouts (el código las reemplaza) e imágenes
+`res/drawable-nodpi/pv_*.png` generadas con el mismo `Art`. En Xiaomi/HyperOS conviene activar *Inicio
+automático* para la app, o el sistema puede frenar las actualizaciones en segundo plano.
 
 **Android en un teléfono físico (depuración inalámbrica):**
 1. En el teléfono, activa *Opciones de desarrollador → Depuración inalámbrica* y vincúlalo desde Android Studio

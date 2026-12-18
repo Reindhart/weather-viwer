@@ -8,4 +8,10 @@
     <color name="widget_accent">#0369A1</color>
     <color name="widget_max">#B45309</color>
     <color name="widget_min">#4F46E5</color>
+
+    <!-- Text on the weather skies (wbg_*), the same in both system themes. -->
+    <color name="sky_fg">#FFFFFF</color>
+    <color name="sky_muted">#D9FFFFFF</color>
+    <color name="sky_chip">#2EFFFFFF</color>
+    <color name="sky_accent">#BAE6FD</color>
 </resources>

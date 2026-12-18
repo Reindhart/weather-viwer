@@ -17,6 +17,7 @@ object Art {
     private const val INK = 0xFF0F172A.toInt()
     private const val SNOW = 0xFFF8FAFC.toInt()
     private const val ORANGE = 0xFFF97316.toInt()
+    private const val OPAQUE = 0xFF000000.toInt()
 
     // Top and bottom of each sky, in the web palette (Tailwind sky / slate / indigo).
     private val SKY = mapOf(
@@ -48,6 +49,152 @@ object Art {
         c.scale(s / 100, s / 100)
         penguin(c, m, frame, p)
         c.restore()
+    }
+
+    // Deeper skies than SKY, for widgets with white text on them. androidApp's res/drawable/wbg_*.xml mirror these.
+    fun widgetSky(b: Backdrop, isDay: Boolean): Pair<Long, Long> = when (b) {
+        Backdrop.ClearDay -> 0xFF1E73D6 to 0xFF5FA8EE
+        Backdrop.ClearNight -> 0xFF1E1B4B to 0xFF3730A3
+        Backdrop.Cloudy, Backdrop.Fog -> when {
+            !isDay -> 0xFF1E293B to 0xFF3B4A63
+            b == Backdrop.Cloudy -> 0xFF4B5B73 to 0xFF7D8DA5
+            else -> 0xFF56637A to 0xFF7F8CA0
+        }
+        Backdrop.Rain -> 0xFF2B3A52 to 0xFF4A5B75
+        Backdrop.Storm -> 0xFF0F172A to 0xFF334155
+        Backdrop.Snow -> if (isDay) 0xFF3B6AAE to 0xFF79A3D6 else 0xFF1E3A6E to 0xFF3D5F94
+    }
+
+    // Massif ridge, left to right: (x in the massif's span 0–1, depth from the top peak 0 to the waterline 1).
+    private val RIDGE = listOf(
+        0f to 1f, 0.07f to 0.7f, 0.15f to 0.6f, 0.23f to 0.36f, 0.31f to 0.16f, 0.39f to 0.3f, 0.48f to 0f,
+        0.58f to 0.24f, 0.66f to 0.18f, 0.76f to 0.4f, 0.86f to 0.3f, 1f to 0.52f,
+    )
+
+    /**
+     * A glacier over still water under the weather's sky, filling w×h px (an original illustration, no photos).
+     * The ice sits top-right and the water below it is dark, so the widget's white text reads on the left and along the bottom.
+     */
+    fun glacier(c: Canvas, w: Float, h: Float, b: Backdrop, isDay: Boolean) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+        val night = !isDay
+        // Under a covered sky the ice and the water lose the sun: slate instead of white and blue.
+        val dull = b == Backdrop.Cloudy || b == Backdrop.Fog || b == Backdrop.Rain || b == Backdrop.Storm
+        val wide = w > h * 1.4f
+        val water = h * (if (wide) 0.52f else 0.62f)
+        val peakTop = h * (if (wide) 0.07f else 0.2f)
+        val x0 = w * (if (wide) 0.46f else 0.36f)
+        val x1 = w * 1.04f
+        fun pt(t: Float, d: Float) = (x0 + (x1 - x0) * t) to (peakTop + (water - peakTop) * d)
+
+        val (top, bottom) = widgetSky(b, isDay)
+        p.color = OPAQUE // a shader still takes the paint's alpha
+        p.shader = LinearGradient(0f, 0f, 0f, water, top.toInt(), bottom.toInt(), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, water, p)
+        p.shader = null
+        val clear = b == Backdrop.ClearDay || b == Backdrop.ClearNight
+        // Sun, moon and clouds go behind the peaks; rain and snow in front; fog is a haze on the horizon.
+        if (clear || b == Backdrop.Cloudy) decorations(c, w, h * 0.9f, b, 0, p, textCorner = true)
+
+        // Far range across the whole width, for depth behind the text.
+        p.color = if (night) 0x33C7D2FE else 0x4DFFFFFF
+        c.drawPath(Path().apply {
+            moveTo(0f, water)
+            lineTo(0f, water - h * 0.06f); lineTo(w * 0.14f, water - h * 0.11f); lineTo(w * 0.3f, water - h * 0.05f)
+            lineTo(w * 0.44f, water - h * 0.14f); lineTo(w * 0.6f, water - h * 0.08f); lineTo(w, water - h * 0.12f)
+            lineTo(w, water); close()
+        }, p)
+
+        val massif = Path().apply {
+            RIDGE.forEachIndexed { i, (t, d) -> val (x, y) = pt(t, d); if (i == 0) moveTo(x, water) else lineTo(x, y) }
+            lineTo(x1, water); close()
+        }
+        val (iceTop, iceBottom) = when {
+            night -> 0xFFC7D2FE to 0xFF5B6B9E
+            dull -> 0xFFE2E8F0 to 0xFF94A3B8
+            else -> 0xFFF8FAFC to 0xFFBFDBFE
+        }
+        p.color = OPAQUE // a shader still takes the paint's alpha
+        p.shader = LinearGradient(0f, peakTop, 0f, water, iceTop.toInt(), iceBottom.toInt(), Shader.TileMode.CLAMP)
+        c.drawPath(massif, p)
+        p.shader = null
+        // Shaded east faces: from each peak down to the next valley and the foot of the slope.
+        p.color = when {
+            night -> 0x66313E6E
+            dull -> 0x7364748B
+            else -> 0x8093C5FD.toInt()
+        }
+        for (i in 1 until RIDGE.lastIndex) {
+            val (_, d) = RIDGE[i]
+            if (d > RIDGE[i - 1].second || d > RIDGE[i + 1].second) continue // only peaks
+            val (px, py) = pt(RIDGE[i].first, d)
+            val (vx, vy) = pt(RIDGE[i + 1].first, RIDGE[i + 1].second)
+            val foot = pt(RIDGE[i].first + (RIDGE[i + 1].first - RIDGE[i].first) * 0.35f, 1f)
+            c.drawPath(Path().apply { moveTo(px, py); lineTo(vx, vy); lineTo(foot.first, foot.second); close() }, p)
+        }
+        // Ice cliff at the waterline: a turquoise band with crevasses.
+        c.save()
+        c.clipPath(massif)
+        val cliff = water - h * 0.08f
+        p.color = OPAQUE // a shader still takes the paint's alpha
+        val (cliffTop, cliffBottom) = when {
+            night -> 0xFF8193C9 to 0xFF3E5A8C
+            dull -> 0xFFCBD5E1 to 0xFF7FA7BF
+            else -> 0xFFE0F2FE to 0xFF67C6EE
+        }
+        p.shader = LinearGradient(0f, cliff, 0f, water, cliffTop.toInt(), cliffBottom.toInt(), Shader.TileMode.CLAMP)
+        c.drawRect(x0, cliff, x1, water, p)
+        p.shader = null
+        p.color = if (night) 0x5531467A else 0x7338BDF8
+        p.strokeWidth = w * 0.004f
+        var x = x0 + w * 0.02f
+        var k = 0
+        while (x < x1) {
+            c.drawLine(x, water - h * (0.03f + 0.025f * (k % 3)), x - w * 0.004f, water, p)
+            x += w * (0.022f + 0.008f * (k % 2)); k++
+        }
+        c.restore()
+
+        // Water, dark enough for white text, with the ice mirrored in it.
+        val (sea, deep) = when {
+            night -> 0xFF141B3D to 0xFF0A0F26
+            dull -> 0xFF2A4258 to 0xFF0F2236
+            else -> 0xFF1E5A84 to 0xFF0B2F4E
+        }
+        p.color = OPAQUE // a shader still takes the paint's alpha
+        p.shader = LinearGradient(0f, water, 0f, h, sea.toInt(), deep.toInt(), Shader.TileMode.CLAMP)
+        c.drawRect(0f, water, w, h, p)
+        p.shader = null
+        c.save()
+        c.clipRect(0f, water, w, h)
+        c.translate(0f, water)
+        c.scale(1f, -0.45f)
+        c.translate(0f, -water)
+        p.color = if (night) 0x26C7D2FE else 0x33E0F2FE
+        c.drawPath(massif, p)
+        c.restore()
+        p.color = 0x24FFFFFF
+        p.strokeWidth = h * 0.006f
+        p.strokeCap = Paint.Cap.ROUND
+        listOf(0.06f to 0.3f, 0.14f to 0.62f, 0.24f to 0.18f, 0.33f to 0.5f).forEach { (dy, fx) ->
+            val y = water + (h - water) * dy
+            c.drawLine(w * fx, y, w * (fx + 0.12f), y, p)
+        }
+        // Two ice floes drifting near the cliff.
+        p.color = if (night) 0xFFB4C0EA.toInt() else 0xFFF1F5F9.toInt()
+        listOf(x0 - w * 0.06f to 0.1f, x0 + (x1 - x0) * 0.55f to 0.16f).forEach { (fx, dy) ->
+            val y = water + (h - water) * dy
+            c.drawPath(Path().apply {
+                moveTo(fx, y); lineTo(fx + w * 0.05f, y - h * 0.012f); lineTo(fx + w * 0.085f, y); lineTo(fx + w * 0.07f, y + h * 0.012f); lineTo(fx + w * 0.01f, y + h * 0.01f); close()
+            }, p)
+        }
+
+        if (b == Backdrop.Fog) {
+            p.color = OPAQUE
+            p.shader = LinearGradient(0f, water - h * 0.22f, 0f, water + h * 0.1f, intArrayOf(0x00FFFFFF, 0x80E2E8F0.toInt(), 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+            c.drawRect(0f, water - h * 0.22f, w, water + h * 0.1f, p)
+            p.shader = null
+        } else if (!clear && b != Backdrop.Cloudy) decorations(c, w, h, b, 0, p, textCorner = true)
     }
 
     private fun cloud(c: Canvas, cx: Float, cy: Float, r: Float, color: Int, p: Paint) {

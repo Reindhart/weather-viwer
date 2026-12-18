@@ -2,6 +2,10 @@
 	import { onMount } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
+	// MapLibre 6 builds its worker URL at runtime next to its own file, which the bundle never ships
+	// (404 in production: vector tiles, i.e. streets and labels, stop rendering). `?url` makes Vite emit it.
+	import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+	maplibregl.setWorkerUrl(workerUrl);
 	import { Lock, Pause, Play } from '@lucide/svelte';
 	import MapLegend from './MapLegend.svelte';
 	import { RAIN_LEVELS } from './legend';
@@ -143,6 +147,8 @@
 			style: STYLES[theme],
 			center: [lon, lat],
 			zoom: 6,
+			// Below ~2 the world is shorter than the map and MapLibre moves the center, so zooming back in lands elsewhere.
+			minZoom: 2,
 			attributionControl: { compact: true }
 		});
 		new maplibregl.Marker({ color: '#f59e0b' }).setLngLat([lon, lat]).addTo(m);

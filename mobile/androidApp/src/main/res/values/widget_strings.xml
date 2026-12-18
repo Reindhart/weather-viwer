@@ -23,6 +23,10 @@
     <string name="widget_penguin_desc">La mascota se viste según el clima.</string>
     <string name="widget_penguin_hours">Pingüino y horas</string>
     <string name="widget_penguin_hours_desc">La mascota y las próximas horas.</string>
+    <string name="widget_glacier">Glaciar</string>
+    <string name="widget_glacier_desc">Un glaciar bajo el cielo de ahora, con la temperatura.</string>
+    <string name="widget_glacier_hours">Glaciar y horas</string>
+    <string name="widget_glacier_hours_desc">El glaciar con el clima actual y las próximas horas.</string>
     <string name="widget_radar">Radar</string>
     <string name="widget_radar_desc">Radar de lluvia con reproducción y zoom.</string>
 </resources>

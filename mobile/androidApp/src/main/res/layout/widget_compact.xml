@@ -2,7 +2,7 @@
 <!-- 4×1: one line with sky, place, temperature and air quality. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
-    style="@style/WidgetRoot"
+    style="@style/SkyRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:gravity="center_vertical"
@@ -12,6 +12,7 @@
 
     <ImageView
         android:id="@+id/icon"
+        android:src="@drawable/pv_clear_day"
         android:layout_width="38dp"
         android:layout_height="38dp"
         android:importantForAccessibility="no" />
@@ -30,7 +31,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Guadalajara"
-            android:textColor="@color/widget_fg"
+            android:textColor="@color/sky_fg"
             android:textSize="14sp"
             android:textStyle="bold" />
 
@@ -40,8 +41,8 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Nublado · 26°/9°"
-            android:textColor="@color/widget_muted"
+            android:text="Despejado · 27°/16°"
+            android:textColor="@color/sky_muted"
             android:textSize="12sp" />
     </LinearLayout>
 
@@ -53,8 +54,8 @@
         android:fontFamily="sans-serif-light"
         android:includeFontPadding="false"
         android:maxLines="1"
-        android:text="17°"
-        android:textColor="@color/widget_fg"
+        android:text="24°"
+        android:textColor="@color/sky_fg"
         android:textSize="32sp" />
 
     <include layout="@layout/part_aqi" />

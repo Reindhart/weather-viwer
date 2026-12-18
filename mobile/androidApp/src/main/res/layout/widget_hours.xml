@@ -2,7 +2,7 @@
 <!-- 4×2: header and the next six hours. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
-    style="@style/WidgetRoot"
+    style="@style/SkyRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
@@ -16,5 +16,37 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:gravity="center_vertical"
-        android:orientation="horizontal" />
+        android:orientation="horizontal">
+        <!-- Sample cells for the launcher's picker; the code replaces them. -->
+        <LinearLayout style="@style/CellCol">
+            <TextView style="@style/CellLabel" android:text="Ahora" />
+            <ImageView style="@style/CellIcon" android:src="@drawable/pv_clear_day" />
+            <TextView style="@style/CellValue" android:text="24°" />
+        </LinearLayout>
+        <LinearLayout style="@style/CellCol">
+            <TextView style="@style/CellLabel" android:text="14:00" />
+            <ImageView style="@style/CellIcon" android:src="@drawable/pv_clear_day" />
+            <TextView style="@style/CellValue" android:text="25°" />
+        </LinearLayout>
+        <LinearLayout style="@style/CellCol">
+            <TextView style="@style/CellLabel" android:text="15:00" />
+            <ImageView style="@style/CellIcon" android:src="@drawable/pv_partly_cloudy_day" />
+            <TextView style="@style/CellValue" android:text="25°" />
+        </LinearLayout>
+        <LinearLayout style="@style/CellCol">
+            <TextView style="@style/CellLabel" android:text="16:00" />
+            <ImageView style="@style/CellIcon" android:src="@drawable/pv_partly_cloudy_day" />
+            <TextView style="@style/CellValue" android:text="23°" />
+        </LinearLayout>
+        <LinearLayout style="@style/CellCol">
+            <TextView style="@style/CellLabel" android:text="17:00" />
+            <ImageView style="@style/CellIcon" android:src="@drawable/pv_overcast_day" />
+            <TextView style="@style/CellValue" android:text="21°" />
+        </LinearLayout>
+        <LinearLayout style="@style/CellCol">
+            <TextView style="@style/CellLabel" android:text="18:00" />
+            <ImageView style="@style/CellIcon" android:src="@drawable/pv_rain" />
+            <TextView style="@style/CellValue" android:text="19°" />
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>

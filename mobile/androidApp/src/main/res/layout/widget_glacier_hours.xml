@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 4×2: the glacier under the weather's sky (Art.glacier); now on the sky, the next hours over the water. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    style="@style/SkyRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/art"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:src="@drawable/pv_glacier_wide" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="14dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/icon"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/pv_clear_day" />
+
+            <TextView
+                android:id="@+id/temp"
+                style="@style/WidgetClearText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:fontFamily="sans-serif-light"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="24°"
+                android:textSize="44sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/place"
+                    style="@style/WidgetClearText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Guadalajara"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/cond"
+                    style="@style/WidgetClearText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Despejado · 27°/16°"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/hours"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="bottom"
+            android:orientation="horizontal">
+            <!-- Sample cells for the launcher's picker; the code replaces them. -->
+            <LinearLayout style="@style/CellCol">
+                <TextView style="@style/CellLabel" android:text="Ahora" />
+                <ImageView style="@style/CellIcon" android:src="@drawable/pv_clear_day" />
+                <TextView style="@style/CellValue" android:text="24°" />
+            </LinearLayout>
+            <LinearLayout style="@style/CellCol">
+                <TextView style="@style/CellLabel" android:text="14:00" />
+                <ImageView style="@style/CellIcon" android:src="@drawable/pv_clear_day" />
+                <TextView style="@style/CellValue" android:text="25°" />
+            </LinearLayout>
+            <LinearLayout style="@style/CellCol">
+                <TextView style="@style/CellLabel" android:text="15:00" />
+                <ImageView style="@style/CellIcon" android:src="@drawable/pv_partly_cloudy_day" />
+                <TextView style="@style/CellValue" android:text="25°" />
+            </LinearLayout>
+            <LinearLayout style="@style/CellCol">
+                <TextView style="@style/CellLabel" android:text="16:00" />
+                <ImageView style="@style/CellIcon" android:src="@drawable/pv_partly_cloudy_day" />
+                <TextView style="@style/CellValue" android:text="23°" />
+            </LinearLayout>
+            <LinearLayout style="@style/CellCol">
+                <TextView style="@style/CellLabel" android:text="17:00" />
+                <ImageView style="@style/CellIcon" android:src="@drawable/pv_overcast_day" />
+                <TextView style="@style/CellValue" android:text="21°" />
+            </LinearLayout>
+            <LinearLayout style="@style/CellCol">
+                <TextView style="@style/CellLabel" android:text="18:00" />
+                <ImageView style="@style/CellIcon" android:src="@drawable/pv_rain" />
+                <TextView style="@style/CellValue" android:text="19°" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

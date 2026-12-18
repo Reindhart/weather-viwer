@@ -17,6 +17,8 @@ import android.view.View
 import android.widget.RemoteViews
 import com.example.mobile.ACTION_REFRESH_WIDGETS
 import com.example.mobile.Art
+import com.example.mobile.Backdrop
+import com.example.mobile.backdrop
 import com.example.mobile.MOON_PHASES
 import com.example.mobile.MainActivity
 import com.example.mobile.R
@@ -48,8 +50,11 @@ enum class Kind(val layout: Int) {
     Forecast(R.layout.widget_forecast), Summary(R.layout.widget_summary), Compact(R.layout.widget_compact),
     Hours(R.layout.widget_hours), Days(R.layout.widget_days), Clear(R.layout.widget_clear), ClearSmall(R.layout.widget_clear_small),
     Moon(R.layout.widget_moon), Sun(R.layout.widget_sun), Penguin(R.layout.widget_penguin), PenguinHours(R.layout.widget_penguin_hours),
-    Radar(R.layout.widget_radar),
+    Glacier(R.layout.widget_glacier), GlacierHours(R.layout.widget_glacier_hours), Radar(R.layout.widget_radar),
 }
+
+// Widgets whose background is the weather's sky (SkyRoot layouts).
+private val SKY_KINDS = setOf(Kind.Forecast, Kind.Summary, Kind.Compact, Kind.Hours, Kind.Days, Kind.PenguinHours, Kind.Glacier, Kind.GlacierHours)
 
 internal val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -105,6 +110,8 @@ class MoonWidget : WeatherWidget(Kind.Moon)
 class SunWidget : WeatherWidget(Kind.Sun)
 class PenguinWidget : WeatherWidget(Kind.Penguin)
 class PenguinHoursWidget : WeatherWidget(Kind.PenguinHours)
+class GlacierWidget : WeatherWidget(Kind.Glacier)
+class GlacierHoursWidget : WeatherWidget(Kind.GlacierHours)
 
 internal object Render {
     private const val ICONS = "composeResources/mobile.shared.generated.resources/drawable"
@@ -157,6 +164,7 @@ internal object Render {
         v.setContentDescription(R.id.temp, "${s.deg(cur.temperature)}, ${k.label}")
         icon(context, k.icon, 144)?.let { v.setImageViewBitmap(R.id.icon, it) }
         aqiChip(v, aqi)
+        if (kind in SKY_KINDS) v.setInt(R.id.root, "setBackgroundResource", skyBg(cur.weatherCode, cur.isDay))
         when (kind) {
             Kind.Forecast -> {
                 v.setTextViewText(R.id.cond, "${k.label} · $range")
@@ -183,6 +191,11 @@ internal object Render {
                 v.setTextViewText(R.id.cond, k.label)
                 penguin(context, v, d, options, kind)
                 if (kind == Kind.PenguinHours) hours(context, v, d, 4)
+            }
+            Kind.Glacier, Kind.GlacierHours -> {
+                v.setTextViewText(R.id.cond, if (kind == Kind.Glacier) k.label else "${k.label} · $range")
+                glacier(context, v, d, options, kind)
+                if (kind == Kind.GlacierHours) hours(context, v, d, 6)
             }
             Kind.Radar -> Unit // RadarWidget draws itself
         }
@@ -296,6 +309,29 @@ internal object Render {
         Art.skyArcs(Canvas(bmp), bw.toFloat(), bh.toFloat(), frac(rise, set), frac(a?.moonrise, a?.moonset), if (dark(context)) 0x40FFFFFF else 0x400F172A)
         v.setImageViewBitmap(R.id.arc, bmp)
         v.setContentDescription(R.id.arc, "Recorrido del sol y la luna hoy")
+    }
+
+    // Same mapping as Art.widgetSky, as drawables: a resource id costs nothing to send, a bitmap does.
+    fun skyBg(code: Int, isDay: Boolean): Int = when (backdrop(code, isDay)) {
+        Backdrop.ClearDay -> R.drawable.wbg_clear_day
+        Backdrop.ClearNight -> R.drawable.wbg_clear_night
+        Backdrop.Cloudy -> if (isDay) R.drawable.wbg_cloudy else R.drawable.wbg_cloudy_night
+        Backdrop.Fog -> if (isDay) R.drawable.wbg_fog else R.drawable.wbg_cloudy_night
+        Backdrop.Rain -> R.drawable.wbg_rain
+        Backdrop.Storm -> R.drawable.wbg_storm
+        Backdrop.Snow -> if (isDay) R.drawable.wbg_snow else R.drawable.wbg_snow_night
+    }
+
+    // One opaque 16-bit picture at up to 720 px on its long side; the layout's outline rounds the corners.
+    private fun glacier(context: Context, v: RemoteViews, d: WidgetData, options: Bundle, kind: Kind) {
+        val cur = d.forecast.current
+        val (w, h) = if (kind == Kind.Glacier) sizePx(context, options, 110, 110) else sizePx(context, options, 250, 110)
+        val scale = min(1f, 720f / maxOf(w, h))
+        val bw = (w * scale).roundToInt().coerceAtLeast(60)
+        val bh = (h * scale).roundToInt().coerceAtLeast(60)
+        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.RGB_565)
+        Art.glacier(Canvas(bmp), bw.toFloat(), bh.toFloat(), backdrop(cur.weatherCode, cur.isDay), cur.isDay)
+        v.setImageViewBitmap(R.id.art, bmp)
     }
 
     // Two poses for the ViewFlipper. Opaque 16-bit bitmaps: the layout's outline rounds the corners (Android 12+).

@@ -31,7 +31,8 @@ fun parseRainViewer(json: String): RadarFrames {
 }
 
 // RainViewer free tier: color scheme 2 (Universal Blue) only, smoothed, snow shown; tiles exist up to zoom 7.
-fun radarTileUrl(host: String, f: RadarFrame) = "$host${f.path}/256/{z}/{x}/{y}/2/1_1.png"
+// `size` 512 doubles the detail at the same zoom: what phones need, since zoom 8+ is not on the free tier.
+fun radarTileUrl(host: String, f: RadarFrame, size: Int = 256) = "$host${f.path}/$size/{z}/{x}/{y}/2/1_1.png"
 
 suspend fun fetchRadarFrames(http: HttpClient): RadarFrames = parseRainViewer(http.get(RAINVIEWER_URL).bodyAsText())
 

@@ -2,7 +2,7 @@
 <!-- 4×2: now and the next hours on the left, the penguin's square on the right. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
-    style="@style/WidgetRoot"
+    style="@style/SkyRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="horizontal">
@@ -27,8 +27,8 @@
                 android:fontFamily="sans-serif-light"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="17°"
-                android:textColor="@color/widget_fg"
+                android:text="24°"
+                android:textColor="@color/sky_fg"
                 android:textSize="36sp" />
 
             <LinearLayout
@@ -45,7 +45,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="Guadalajara"
-                    android:textColor="@color/widget_fg"
+                    android:textColor="@color/sky_fg"
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
@@ -55,8 +55,8 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="Nublado"
-                    android:textColor="@color/widget_muted"
+                    android:text="Despejado"
+                    android:textColor="@color/sky_muted"
                     android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
@@ -67,11 +67,34 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:gravity="center_vertical"
-            android:orientation="horizontal" />
+            android:orientation="horizontal">
+            <!-- Sample cells for the launcher's picker; the code replaces them. -->
+            <LinearLayout style="@style/CellCol">
+                <TextView style="@style/CellLabel" android:text="Ahora" />
+                <ImageView style="@style/CellIcon" android:src="@drawable/pv_clear_day" />
+                <TextView style="@style/CellValue" android:text="24°" />
+            </LinearLayout>
+            <LinearLayout style="@style/CellCol">
+                <TextView style="@style/CellLabel" android:text="14:00" />
+                <ImageView style="@style/CellIcon" android:src="@drawable/pv_clear_day" />
+                <TextView style="@style/CellValue" android:text="25°" />
+            </LinearLayout>
+            <LinearLayout style="@style/CellCol">
+                <TextView style="@style/CellLabel" android:text="15:00" />
+                <ImageView style="@style/CellIcon" android:src="@drawable/pv_partly_cloudy_day" />
+                <TextView style="@style/CellValue" android:text="25°" />
+            </LinearLayout>
+            <LinearLayout style="@style/CellCol">
+                <TextView style="@style/CellLabel" android:text="16:00" />
+                <ImageView style="@style/CellIcon" android:src="@drawable/pv_partly_cloudy_day" />
+                <TextView style="@style/CellValue" android:text="23°" />
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 
     <ViewFlipper
         android:id="@+id/flip"
+        android:background="@drawable/pv_penguin_side"
         android:layout_width="124dp"
         android:layout_height="match_parent"
         android:autoStart="true"
