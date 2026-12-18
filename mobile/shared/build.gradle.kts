@@ -62,6 +62,10 @@ kotlin {
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
 
         }
+        iosMain.dependencies {
+            // Ktor needs an engine per platform: OkHttp on Android, Darwin (URLSession) on iOS.
+            implementation("io.ktor:ktor-client-darwin:3.0.1")
+        }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }

@@ -1,0 +1,279 @@
+package com.example.mobile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.semantics.heading
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.delay
+
+// Native map per platform (MapLibre Native on Android). It only draws `state`; the controls live here.
+@Composable
+expect fun RadarMap(lat: Double, lon: Double, state: RadarState, modifier: Modifier)
+
+private const val REFRESH_MS = 5 * 60_000L
+private const val FRAME_MS = 700L
+
+@Composable
+fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    val http = remember { HttpClient() }
+    DisposableEffect(Unit) { onDispose { http.close() } }
+
+    var data by remember { mutableStateOf<RadarFrames?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var current by remember { mutableIntStateOf(0) }
+    var playing by remember { mutableStateOf(false) }
+    var radarOn by remember { mutableStateOf(true) }
+    var satelliteOn by remember { mutableStateOf(true) }
+    var owmOn by remember { mutableStateOf(emptySet<String>()) }
+    var owmDown by remember { mutableStateOf(false) }
+    var showLegend by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { owmDown = !owmAvailable(http) }
+    val last = (data?.frames?.size ?: 1) - 1
+    val live = !playing && current == last
+
+    // RainViewer publishes a frame every 10 min; while live, jump to the newest one.
+    LaunchedEffect(Unit) {
+        while (true) {
+            runCatching { fetchRadarFrames(http) }
+                .onSuccess { fresh ->
+                    val wasLive = data == null || (!playing && current == (data!!.frames.size - 1))
+                    data = fresh
+                    failed = false
+                    if (wasLive) current = fresh.frames.lastIndex.coerceAtLeast(0)
+                }
+                .onFailure { failed = data == null }
+            delay(REFRESH_MS)
+        }
+    }
+    LaunchedEffect(playing) {
+        while (playing) {
+            delay(FRAME_MS)
+            current = if (current >= last) 0 else current + 1
+        }
+    }
+
+    val frames = data?.frames.orEmpty()
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp))) {
+            RadarMap(
+                lat, lon,
+                RadarState(dark, data?.host.orEmpty(), frames, current.coerceIn(0, last.coerceAtLeast(0)), radarOn, satelliteOn, if (owmDown) emptySet() else owmOn),
+                Modifier.matchParentSize(),
+            )
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LayerChip("Lluvia", radarOn) { radarOn = it }
+                LayerChip("Nubes (satélite)", satelliteOn) { satelliteOn = it }
+                // OpenWeather layers come through the backend; without it (or its key) the chips are disabled.
+                OWM_SCALES.forEach { s ->
+                    LayerChip(s.title, s.id in owmOn && !owmDown, enabled = !owmDown) { on -> owmOn = if (on) owmOn + s.id else owmOn - s.id }
+                }
+            }
+            // Above MapLibre's logo, which sits in the bottom-left corner.
+            val activeScales = OWM_SCALES.filter { it.id in owmOn && !owmDown }
+            if (radarOn || activeScales.isNotEmpty()) {
+                CompactLegend(radarOn, activeScales, Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 36.dp)) { showLegend = true }
+            }
+            if (failed) {
+                Text(
+                    "No se pudo cargar el radar. Revisa tu conexión.",
+                    Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(p.gradient.last().copy(alpha = 0.9f)).padding(12.dp),
+                )
+            }
+        }
+        if (showLegend) LegendSheet { showLegend = false }
+        Timeline(frames, current, last, playing, live,
+            onPlay = { playing = !playing },
+            onLive = { playing = false; current = last },
+            onSeek = { playing = false; current = it },
+        )
+    }
+}
+
+@Composable
+private fun LayerChip(label: String, selected: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    val p = LocalPalette.current
+    FilterChip(
+        selected = selected, onClick = { onChange(!selected) }, label = { Text(label) }, enabled = enabled,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = p.gradient.last().copy(alpha = 0.9f), labelColor = p.fg,
+            selectedContainerColor = Color(0xFFFBBF24), selectedLabelColor = Color(0xFF0F172A),
+        ),
+    )
+}
+
+private fun stopsBrush(colors: List<Long>, vertical: Boolean = false) =
+    if (vertical) Brush.verticalGradient(colors.map { Color(it) }) else Brush.horizontalGradient(colors.map { Color(it) })
+
+// Compact bars over the map; tapping opens the detailed legend (web: MapLegend.svelte).
+@Composable
+private fun CompactLegend(radar: Boolean, scales: List<LegendScale>, modifier: Modifier, onOpen: () -> Unit) {
+    val p = LocalPalette.current
+    val rows = buildList {
+        if (radar) { add("Lluvia" to RAIN_GRADIENT); add("Nieve" to SNOW_LEVELS.map { it.color }) }
+        scales.forEach { add(it.title to it.stops.map { s -> s.second }) }
+    }
+    Column(
+        modifier.clip(RoundedCornerShape(10.dp)).background(p.gradient.last().copy(alpha = 0.88f))
+            .clickable(onClickLabel = "Ver leyenda detallada", onClick = onOpen).padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        rows.forEach { (label, colors) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = p.fg, modifier = Modifier.width(84.dp))
+                Box(Modifier.width(88.dp).height(7.dp).clip(CircleShape).background(stopsBrush(colors)))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LegendSheet(onDismiss: () -> Unit) {
+    val p = LocalPalette.current
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Text("Leyenda", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Levels("Lluvia", RAIN_GRADIENT, RAIN_LEVELS)
+            Levels("Nieve", SNOW_LEVELS.map { it.color }, SNOW_LEVELS)
+            OWM_SCALES.forEach { s ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row {
+                        SectionTitle(s.title)
+                        Text(" · OpenWeather", style = MaterialTheme.typography.titleSmall, color = p.muted)
+                    }
+                    Box(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).border(1.dp, p.faint, CircleShape).background(stopsBrush(s.stops.map { it.second })))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        s.stops.forEach { Text("${it.first}", style = MaterialTheme.typography.labelSmall, color = p.muted) }
+                    }
+                    Text(s.unit, style = MaterialTheme.typography.labelSmall, color = p.muted)
+                }
+            }
+            HorizontalDivider(color = p.faint)
+            Text(
+                "Radar: RainViewer, esquema «Universal Blue» (el único del plan gratuito, que no distingue granizo ni lluvia helada). " +
+                    "Nubes reales: satélite NOAA GOES-East vía NASA GIBS (color real, sin escala).",
+                style = MaterialTheme.typography.bodySmall, color = p.muted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) =
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.semantics { heading() })
+
+@Composable
+private fun Levels(title: String, gradient: List<Long>, levels: List<LegendLevel>) {
+    val p = LocalPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle(title)
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            Box(Modifier.width(8.dp).fillMaxHeight().clip(CircleShape).background(stopsBrush(gradient, vertical = true)))
+            Spacer(Modifier.width(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                levels.forEach { l ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                        Box(Modifier.size(12.dp).clip(CircleShape).background(Color(l.color)).border(1.dp, p.faint, CircleShape))
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(l.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(l.detail, style = MaterialTheme.typography.bodySmall, color = p.muted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+@Composable
+private fun Timeline(
+    frames: List<RadarFrame>, current: Int, last: Int, playing: Boolean, live: Boolean,
+    onPlay: () -> Unit, onLive: () -> Unit, onSeek: (Int) -> Unit,
+) {
+    val p = LocalPalette.current
+    val frame = frames.getOrNull(current)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.card).padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilledIconButton(
+                onClick = onPlay, enabled = frames.size > 1,
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = p.fg.copy(alpha = 0.12f), contentColor = p.fg),
+            ) {
+                Icon(if (playing) Lucide.Pause else Lucide.Play, if (playing) "Pausar" else "Reproducir las últimas 2 horas", Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(frame?.let { hhmm(it.time) } ?: "—", style = MaterialTheme.typography.titleMedium)
+                val minutesAgo = if (frame != null && frames.isNotEmpty()) (frames.last().time - frame.time) / 60 else 0
+                Text(
+                    if (minutesAgo > 0) "hace $minutesAgo min" else "Último radar",
+                    style = MaterialTheme.typography.bodySmall, color = p.muted,
+                )
+            }
+            TextButton(onClick = onLive) {
+                if (live) Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                Spacer(Modifier.width(6.dp))
+                Text(if (live) "EN VIVO" else "Ir a en vivo", fontWeight = FontWeight.SemiBold, color = if (live) Color(0xFFEF4444) else p.fg)
+            }
+        }
+        Slider(
+            value = current.toFloat(), onValueChange = { onSeek(it.toInt()) },
+            valueRange = 0f..last.coerceAtLeast(1).toFloat(), steps = (last - 1).coerceAtLeast(0),
+            enabled = frames.size > 1,
+            colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent),
+        )
+    }
+}

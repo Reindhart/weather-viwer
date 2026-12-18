@@ -141,6 +141,11 @@ fun cycloneClass(windKmh: Double): String = when {
     else -> "Huracán categoría ${listOf(154, 178, 209, 252).count { windKmh >= it } + 1}"
 }
 
+data class Storm(val name: String?, val alert: String, val windKmh: Double?, val km: Int)
+
+fun stormAlert(s: Storm) =
+    "${s.windKmh?.let(::cycloneClass) ?: "Ciclón tropical"} ${s.name ?: ""} a ${s.km} km de tu ubicación.".replace(Regex("\\s+"), " ")
+
 // "2026-12-16" → "mié" (Sakamoto's day-of-week, no date library needed).
 fun weekdayShort(iso: String): String {
     val t = intArrayOf(0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4)

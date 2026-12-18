@@ -38,7 +38,12 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import io.ktor.client.HttpClient
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,13 +78,50 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Radar("Radar", Lucide.Radar),
 }
 
+// Window width, read once at the root so list items don't each need a BoxWithConstraints (a costly subcomposition).
+val LocalScreenWidth = staticCompositionLocalOf { 360.dp }
+
 enum class ThemeMode(val label: String) { Auto("automático"), Light("claro"), Dark("oscuro") }
 
 data class NotifySettings(val startEnd: Boolean = false, val radius: Boolean = false, val km: Int = 25, val extreme: Boolean = false, val storms: Boolean = false)
 
+private const val REFRESH_MS = 10 * 60_000L
+
+// Loads from the backend and refreshes every 10 min (the backend caches for 10 min, so faster would return the same).
+// Data lives here, above the tabs, so switching tabs never refetches. `coords` is null until the location arrives.
 // `onTheme` lets the host adjust system bar icons (Android) to the resolved theme.
 @Composable
-fun App(forecast: Forecast = MOCK_FORECAST, astro: Astro = MOCK_ASTRO, onTheme: (Theme) -> Unit = {}) {
+fun App(coords: Coords? = null, onTheme: (Theme) -> Unit = {}) {
+    val place = coords ?: DEFAULT_COORDS
+    val http = remember { HttpClient() }
+    DisposableEffect(Unit) { onDispose { http.close() } }
+    var forecast by remember { mutableStateOf<Forecast?>(null) }
+    var astro by remember { mutableStateOf<Astro?>(null) }
+    var storms by remember { mutableStateOf(emptyList<Storm>()) }
+    var failed by remember { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(place, retry) {
+        while (true) {
+            runCatching { fetchWeather(http, place) }
+                .onSuccess { f ->
+                    forecast = f
+                    failed = false
+                    // Sun/moon and cyclones are optional: if they fail, the rest of the screen still works.
+                    astro = runCatching { fetchAstro(http, place, f.timezone) }.getOrNull() ?: astro
+                    storms = runCatching { fetchStorms(http, place) }.getOrDefault(storms)
+                }
+                .onFailure { failed = true }
+            delay(REFRESH_MS)
+        }
+    }
+    AppContent(forecast, astro, storms, place, failed, onRetry = { retry++ }, onTheme = onTheme)
+}
+
+@Composable
+fun AppContent(
+    forecast: Forecast?, astro: Astro?, storms: List<Storm>, place: Coords, failed: Boolean,
+    onRetry: () -> Unit = {}, onTheme: (Theme) -> Unit = {},
+) {
     // shortcut: theme mode and notification settings live in memory; persist them with the real data layer.
     var mode by rememberSaveable { mutableStateOf(ThemeMode.Auto) }
     var clock by remember { mutableIntStateOf(minutesOfDay()) }
@@ -102,13 +144,14 @@ fun App(forecast: Forecast = MOCK_FORECAST, astro: Astro = MOCK_ASTRO, onTheme: 
 
     WeatherTheme(theme) {
         val p = LocalPalette.current
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(p.gradient))) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(p.gradient))) {
+          CompositionLocalProvider(LocalScreenWidth provides maxWidth) {
             Scaffold(
                 containerColor = Color.Transparent,
                 contentColor = p.fg,
                 topBar = {
                     Header(
-                        forecast, mode, notify.run { startEnd || radius || extreme || storms },
+                        forecast, place, mode, notify.let { it.startEnd || it.radius || it.extreme || it.storms },
                         onTheme = { mode = ThemeMode.entries[(mode.ordinal + 1) % 3] },
                         onBell = { showNotify = true },
                     )
@@ -130,32 +173,41 @@ fun App(forecast: Forecast = MOCK_FORECAST, astro: Astro = MOCK_ASTRO, onTheme: 
                     }
                 },
             ) { pad ->
+                if (tab == Tab.Radar) {
+                    // Full height, outside the list: vertical drags must pan the map, not scroll.
+                    RadarScreen(
+                        place.lat, place.lon, theme == Theme.Dark,
+                        Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 8.dp, bottom = pad.calculateBottomPadding() + 12.dp),
+                    )
+                } else
                 // One list state per tab: each tab opens at its top.
                 androidx.compose.runtime.key(tab) {
                 LazyColumn(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 8.dp, bottom = pad.calculateBottomPadding() + 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    when (tab) {
-                        Tab.Ahora -> now(forecast)
+                    if (forecast == null) item("state") { LoadState(failed, onRetry) }
+                    else when (tab) {
+                        Tab.Ahora -> now(forecast, storms)
                         Tab.Horas -> hours(forecast)
                         Tab.Dias -> days(forecast)
-                        Tab.Sol -> sunMoon(astro)
-                        Tab.Radar -> radar()
+                        Tab.Sol -> if (astro != null) sunMoon(astro) else item("astro") {
+                            Card { Text("Los datos de sol y luna no están disponibles por ahora.", color = LocalPalette.current.muted) }
+                        }
+                        Tab.Radar -> Unit
                     }
                 }
                 }
             }
             if (showNotify) NotificationsSheet(notify, { notify = it }, { showNotify = false })
+          }
         }
     }
 }
 
 @Composable
-private fun Header(f: Forecast, mode: ThemeMode, notifyOn: Boolean, onTheme: () -> Unit, onBell: () -> Unit) {
+private fun Header(f: Forecast?, place: Coords, mode: ThemeMode, notifyOn: Boolean, onTheme: () -> Unit, onBell: () -> Unit) {
     val p = LocalPalette.current
-    val cur = f.current
-    val s = sky(cur.weatherCode, cur.isDay)
     Row(
         Modifier.fillMaxWidth().background(p.gradient.first().copy(alpha = 0.96f)).statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -164,12 +216,15 @@ private fun Header(f: Forecast, mode: ThemeMode, notifyOn: Boolean, onTheme: () 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Lucide.MapPin, null, Modifier.size(16.dp), tint = Color(0xFFEF4444))
                 Spacer(Modifier.width(4.dp))
-                Text(f.place, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(f?.place ?: place.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text("${f.lat}, ${f.lon} · ${f.timezone}", style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${place.lat}, ${place.lon}${f?.let { " · ${it.timezone}" } ?: ""}", style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        WeatherIcon(s.icon, s.label, Modifier.size(32.dp))
-        Text("${cur.temperature.f0()}°C", style = MaterialTheme.typography.bodyMedium)
+        if (f != null) {
+            val s = sky(f.current.weatherCode, f.current.isDay)
+            WeatherIcon(s.icon, s.label, Modifier.size(32.dp))
+            Text("${f.current.temperature.f0()}°C", style = MaterialTheme.typography.bodyMedium)
+        }
         IconButton(onClick = onTheme) {
             Icon(
                 when (mode) { ThemeMode.Light -> Lucide.Sun; ThemeMode.Dark -> Lucide.Moon; ThemeMode.Auto -> Lucide.SunMoon },
@@ -206,7 +261,22 @@ private fun Card(
     }
 }
 
-private fun LazyListScope.now(f: Forecast) {
+// Loading / error state for the list tabs before the first forecast arrives.
+@Composable
+private fun LoadState(failed: Boolean, onRetry: () -> Unit) {
+    val p = LocalPalette.current
+    Card(tint = if (failed) Color(0xFFEF4444).copy(alpha = 0.15f) else null) {
+        if (failed) {
+            Text("No se pudo cargar el clima.", fontWeight = FontWeight.SemiBold)
+            Text("Revisa tu conexión e inténtalo de nuevo.", style = MaterialTheme.typography.bodyMedium, color = p.muted)
+            TextButton(onClick = onRetry, modifier = Modifier.padding(top = 4.dp)) { Text("Reintentar") }
+        } else {
+            Text("Cargando pronóstico…", color = p.muted)
+        }
+    }
+}
+
+private fun LazyListScope.now(f: Forecast, storms: List<Storm>) {
     val cur = f.current
     val h = f.hourly
     val start = max(0, h.time.indexOfFirst { it.take(13) == cur.time.take(13) })
@@ -214,8 +284,16 @@ private fun LazyListScope.now(f: Forecast) {
     val rain = nowcast(f.minutely.time, f.minutely.precipitation, cur.time)
     val today = f.daily
 
-    if (alerts.isNotEmpty()) item("alerts") {
+    if (alerts.isNotEmpty() || storms.isNotEmpty()) item("alerts") {
         Card(title = "Clima extremo", tint = Color(0xFFEF4444).copy(alpha = 0.15f)) {
+            storms.forEach { s ->
+                Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    WeatherIcon(ALERT_ICONS.getValue("cyclone"), null, Modifier.size(40.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(stormAlert(s), fontWeight = FontWeight.Medium)
+                }
+                HorizontalDivider(color = LocalPalette.current.faint)
+            }
             alerts.forEachIndexed { i, a ->
                 if (i > 0) HorizontalDivider(color = LocalPalette.current.faint)
                 Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -312,9 +390,9 @@ private fun LazyListScope.now(f: Forecast) {
                 Triple("raindrop", "Precipitación", "${cur.precipitation} mm"),
                 Triple("thermometer", "Sensación térmica", "${cur.apparentTemperature.f0()}°"),
             )
-            // Two columns need ~280 dp, or values like "6 Moderado" break mid-word; narrow phones get one.
-            BoxWithConstraints {
-            val cols = if (maxWidth < 280.dp) 1 else 2
+            // Two columns need ~280 dp of card, or values like "6 Moderado" break mid-word; narrow phones get one.
+            val cols = if (LocalScreenWidth.current < 344.dp) 1 else 2
+            run {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 rows.chunked(cols).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -408,10 +486,9 @@ private fun Expandable(initiallyOpen: Boolean, detail: String, summary: @Composa
     var open by rememberSaveable { mutableStateOf(initiallyOpen) }
     val p = LocalPalette.current
     Card(Modifier.animateContentSize()) {
-        // The sky label only fits in the summary line on wider cards; otherwise it opens the details.
-        BoxWithConstraints {
-        val wide = maxWidth >= 340.dp
-        Column {
+        // The sky label only fits in the summary line on wider screens; otherwise it opens the details.
+        val wide = LocalScreenWidth.current >= 404.dp
+        run {
         Row(
             Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = if (open) "Ocultar detalles" else "Ver detalles") { open = !open },
             verticalAlignment = Alignment.CenterVertically,
@@ -440,7 +517,6 @@ private fun Expandable(initiallyOpen: Boolean, detail: String, summary: @Composa
                     }
                 }
             }
-        }
         }
         }
     }
@@ -553,18 +629,6 @@ private fun LazyListScope.sunMoon(a: Astro) {
 private fun shortDate(iso: String): String {
     val months = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
     return "${iso.substring(8, 10).trimStart('0')} ${months[iso.substring(5, 7).toInt() - 1]}"
-}
-
-private fun LazyListScope.radar() {
-    item("radar") {
-        Card {
-            Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Lucide.Radar, null, Modifier.size(48.dp), tint = LocalPalette.current.accent)
-                Text("Radar en preparación", style = MaterialTheme.typography.titleMedium)
-                Text("Pronto verás aquí la lluvia en tiempo real, las nubes y la temperatura sobre el mapa.", style = MaterialTheme.typography.bodyMedium, color = LocalPalette.current.muted)
-            }
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

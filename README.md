@@ -114,12 +114,120 @@ DEV_REDIS_URL=
 PROD_DATABASE_URL=postgres://user:pass@ep-xyz.us-east-2.aws.neon.tech/neondb?sslmode=require
 PROD_REDIS_URL=rediss://default:tu_token@us1-xyz.upstash.io:6379
 
+# Opcional: capas de nubes, temperatura, viento y presión del mapa (OpenWeather, plan gratuito).
+OPENWEATHER_API_KEY=
+
 PORT=8080
 
 ```
+Redis y la API key son opcionales: sin Redis el backend funciona sin caché y sin la key esas capas del mapa
+se ocultan. `backend/.env` nunca se sube al repo.
 
 ### Configuración de Gradle para Windows (`mobile/gradle.properties`)
 Para evitar advertencias en entornos Windows respecto a tareas de compilación de simuladores iOS:
 ```properties
 kotlin.native.ignoreDisabledTargets=true
 ```
+
+## 5. Cómo Ejecutar Cada Parte
+
+Cada carpeta tiene su propio toolchain: los comandos se corren **desde esa carpeta**. No hay scripts en la raíz.
+
+| Parte | Requisitos | Carpeta | Arrancar | Pruebas |
+|---|---|---|---|---|
+| Backend | Rust (edición 2024) | `backend/` | `cargo run` | `cargo test` |
+| Web | Node 22.18+ y pnpm | `web/` | `pnpm install` · `pnpm dev` | `node --test src/lib/weather.test.ts` · `pnpm check` |
+| Móvil Android | JDK 21, Android SDK (Android Studio) | `mobile/` | ver abajo | `.\gradlew.bat :shared:testAndroidHostTest` |
+| Móvil iOS | macOS con Xcode | `mobile/iosApp` | abrir en Xcode | `./gradlew :shared:iosSimulatorArm64Test` |
+| Escritorio | Rust | `desktop/` | `cargo run` | `cargo test` |
+
+### Backend (`backend/`)
+1. Crea `backend/.env` con las variables de la sección 4. Basta con `APP_ENV=development` y `PORT=8080`.
+2. `cargo run` → escucha en `http://localhost:8080`.
+3. Comprobación rápida: `http://localhost:8080/api/weather?lat=20.67&lon=-103.35` debe devolver JSON.
+
+Endpoints: `/api/weather`, `/api/astro`, `/api/nearby`, `/api/storms`, `/api/places?q=` (buscador de lugares, geocodificador abierto de Open-Meteo) y `/api/tiles/{capa}/{z}/{x}/{y}`.
+
+### Web (`web/`)
+1. Con el backend corriendo: `pnpm install` (solo la primera vez) y `pnpm dev`.
+2. Abre `http://localhost:5173`. Vite reenvía `/api` al backend en `127.0.0.1:8080`. Si el pronóstico marca
+   error, casi siempre es que el backend no está encendido.
+3. Build de producción: `pnpm build`.
+
+### Móvil (`mobile/`)
+La app pide los datos al backend en `http://localhost:8080`. En el teléfono o el emulador, ese `localhost` se
+redirige a tu PC con **`adb reverse tcp:8080 tcp:8080`** (hay que repetirlo cada vez que se reconecta el
+dispositivo). Sin backend, la app muestra el error con «Reintentar»; el radar de lluvia y el satélite siguen
+funcionando porque se piden directo a RainViewer y a NASA.
+
+**Android en un teléfono físico (depuración inalámbrica):**
+1. En el teléfono, activa *Opciones de desarrollador → Depuración inalámbrica* y vincúlalo desde Android Studio
+   (*Pair Devices Using Wi-Fi*) o con `adb pair IP:PUERTO`.
+2. En Xiaomi/HyperOS activa también *Instalar vía USB* y *Depuración USB (ajustes de seguridad)*.
+   Sin la primera, la instalación se cancela; sin la segunda, adb no puede tocar la pantalla.
+3. Comprueba que aparece con `adb devices` y ejecuta `adb reverse tcp:8080 tcp:8080`.
+4. Desde `mobile/`: `.\gradlew.bat :androidApp:installDebug`, o el botón ▶ de Android Studio con el módulo
+   `androidApp`.
+
+**Emulador Android:** abre uno desde *Device Manager* de Android Studio (o `emulator -avd <nombre>`) y usa el
+mismo `installDebug`. Si hay varios dispositivos conectados, elige uno con `adb -s <serial> install -r
+androidApp/build/outputs/apk/debug/androidApp-debug.apk`.
+
+**Rendimiento:** la build *debug* de Compose es mucho más lenta que la final: en el Redmi abre en ~3 s, contra
+~1 s en *release*. Para juzgar la fluidez, prueba una release firmada con la clave de depuración (solo para pruebas
+locales, nunca para publicar):
+```powershell
+.\gradlew.bat :androidApp:assembleRelease "-Pandroid.injected.signing.store.file=$env:USERPROFILE\.android\debug.keystore" `
+  "-Pandroid.injected.signing.store.password=android" "-Pandroid.injected.signing.key.alias=androiddebugkey" `
+  "-Pandroid.injected.signing.key.password=android"
+adb install -r androidApp/build/outputs/apk/release/androidApp-release.apk
+```
+
+**iOS:** Apple solo permite compilar y simular iOS en macOS con Xcode. Desde Windows no hay simulador oficial.
+Las opciones son una Mac, una Mac en la nube o un runner macOS de CI. Con macOS: abre `mobile/iosApp` en Xcode
+y ejecuta el esquema `iosApp`.
+
+### Escritorio (`desktop/`)
+Con el backend corriendo en `:8080`, `cargo run` abre la ventana con datos reales de `/api/weather`, `/api/astro`
+y `/api/storms` (se refrescan cada 10 min): pestañas Ahora / Por horas / Por días / Sol y luna y tema
+automático/claro/oscuro. Sin backend muestra "No se pudo cargar el clima" con "Reintentar".
+
+- **Ubicación:** en Windows usa la ubicación del sistema (Configuración → Privacidad y seguridad → Ubicación,
+  con "Permitir que las aplicaciones de escritorio accedan a tu ubicación" activado). Si está apagada usa
+  Guadalajara y lo indica. Al hacer clic en el nombre del lugar se abre el buscador (`/api/places`); el lugar
+  elegido se recuerda en `%APPDATA%\weather-viwer\location.json` y "Usar mi ubicación" vuelve a la del sistema.
+  En Linux y macOS, sin ubicación del sistema, el buscador se abre solo al arrancar.
+- **Radar:** mapa base de OpenFreeMap (tiles vectoriales dibujados en el canvas), radar de RainViewer, satélite
+  NASA GIBS y capas de OpenWeather vía `/api/tiles`. Arrastra para mover, rueda para zoom. RainViewer permite
+  100 peticiones por minuto por IP, así que la app pide primero el cuadro en vivo y precarga los demás al
+  reproducir o mover la línea de tiempo, con un máximo de 80 por minuto. Cada tile del mapa base se dibuja una
+  vez por nivel de zoom y al arrastrar solo se desplaza (60 fps).
+- **Segundo plano y bandeja (Windows):** al cerrar la ventana la app sigue en la bandeja del sistema (icono con
+  menú: abrir, widgets, salir), refresca cada 10 min y manda notificaciones del sistema con las mismas reglas que
+  la web: lluvia que empieza o termina en la próxima hora, lluvia cerca (`/api/nearby`), clima extremo y ciclones.
+  Se configuran en "Avisos y widgets"; quedan en `%APPDATA%\weather-viwer\notify.json`.
+- **Widgets (Windows):** clima en la barra de tareas (temperatura y sensación), clima, fases de la luna y radar
+  interactivo. Son ventanas sin título que se arrastran para moverlas y se redimensionan desde la esquina; cada
+  uno tiene fondo normal (tema claro, oscuro o automático), transparente (solo texto e iconos) o acrílico (blur del
+  sistema), opacidad de 20 a 100 % y opción de quedar encima. Se activan desde "Avisos y widgets" o el menú de la
+  bandeja y se recuerdan en `%APPDATA%\weather-viwer\widgets.json`.
+
+`cargo test` prueba la lógica portada de `web/src/lib/weather.ts` (`desktop/src/weather.rs`), los parsers del
+backend (`desktop/src/api.rs`), el decodificador de tiles vectoriales (`mvt.rs`), la proyección del mapa (`map.rs`) y
+las reglas de repetición de notificaciones (`notify.rs`). Los iconos Meteocons (MIT) están en
+`desktop/assets/icons`. La primera compilación tarda varios minutos porque compila Iced/wgpu.
+
+### Orden recomendado para probar todo
+```
+1. backend   →  cargo run
+2. web       →  pnpm dev        (http://localhost:5173)
+3. móvil     →  .\gradlew.bat :androidApp:installDebug
+4. escritorio →  cd desktop; cargo run
+```
+
+## 6. Pendientes
+
+- **URLs de producción en los clientes.** Hoy apuntan al backend local: la web, por el proxy de Vite (`web/vite.config.ts`), y la app móvil, a `http://localhost:8080` (`API_BASE` en `mobile/shared/.../Api.kt`, vía `adb reverse`), y el escritorio, a la misma dirección (`API_BASE` en `desktop/src/api.rs`). Antes de publicar hay que usar la URL del backend desplegado (Fly.io) por build/entorno y quitar el permiso de HTTP sin cifrar de `network_security_config.xml`.
+- **Escritorio fuera de Windows.** Ubicación automática, bandeja, notificaciones y el estilo de los widgets (acrílico, opacidad, barra de tareas) usan APIs de Windows (crates `windows` y `tray-icon`); en Linux y macOS queda el buscador y, al cerrar la ventana, la app termina. La compilación para esas plataformas no se ha probado.
+- **Widgets en móvil.** Pendientes: los de la app de clima de Xiaomi y uno de radar.
+- **iOS fuera de alcance por ahora.** No hay dispositivo Apple; el código de `mobile/iosApp` y los `actual` de `iosMain` se mantienen como stubs mínimos.

@@ -1,0 +1,494 @@
+//! 1:1 port of the pure helpers in web/src/lib/weather.ts (and mobile Weather.kt). Keep all three in sync.
+
+use crate::model::Hourly;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sky {
+    pub label: &'static str,
+    pub icon: String,
+}
+
+// WMO code → label + Meteocons icon (day variant). Night swaps "-day" for "-night".
+fn wmo(code: i32) -> (&'static str, &'static str) {
+    match code {
+        0 => ("Despejado", "clear-day"),
+        1 => ("Mayormente despejado", "partly-cloudy-day"),
+        2 => ("Parcialmente nublado", "overcast-day"),
+        3 => ("Nublado", "cloudy"),
+        45 => ("Niebla", "fog-day"),
+        48 => ("Niebla con escarcha", "fog-day"),
+        51 => ("Llovizna ligera", "partly-cloudy-day-drizzle"),
+        53 => ("Llovizna", "drizzle"),
+        55 => ("Llovizna intensa", "drizzle"),
+        56 => ("Llovizna helada", "sleet"),
+        57 => ("Llovizna helada intensa", "sleet"),
+        61 => ("Lluvia ligera", "partly-cloudy-day-rain"),
+        63 => ("Lluvia", "rain"),
+        65 => ("Lluvia fuerte", "rain"),
+        66 => ("Lluvia helada", "sleet"),
+        67 => ("Lluvia helada fuerte", "sleet"),
+        71 => ("Nevada ligera", "partly-cloudy-day-snow"),
+        73 => ("Nevada", "snow"),
+        75 => ("Nevada fuerte", "snow"),
+        77 => ("Granizo fino", "hail"),
+        80 => ("Chubascos ligeros", "partly-cloudy-day-rain"),
+        81 => ("Chubascos", "rain"),
+        82 => ("Chubascos violentos", "thunderstorms-rain"),
+        85 => ("Chubascos de nieve", "partly-cloudy-day-snow"),
+        86 => ("Chubascos de nieve fuertes", "snow"),
+        95 => ("Tormenta", "thunderstorms-day"),
+        96 => ("Tormenta con granizo", "hail"),
+        99 => ("Tormenta con granizo fuerte", "hail"),
+        _ => ("—", "not-available"),
+    }
+}
+
+pub fn sky(code: i32, is_day: bool) -> Sky {
+    let (label, icon) = wmo(code);
+    Sky {
+        label,
+        icon: if is_day {
+            icon.to_string()
+        } else {
+            icon.replace("-day", "-night")
+        },
+    }
+}
+
+const DIRS: [&str; 16] = [
+    "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO",
+    "NNO",
+];
+pub fn wind_dir(deg: f64) -> &'static str {
+    DIRS[((deg / 22.5).round() as usize) % 16]
+}
+
+pub fn uv_label(uv: f64) -> &'static str {
+    match uv {
+        u if u < 3.0 => "Bajo",
+        u if u < 6.0 => "Moderado",
+        u if u < 8.0 => "Alto",
+        u if u < 11.0 => "Muy alto",
+        _ => "Extremo",
+    }
+}
+pub fn uv_icon(uv: f64) -> String {
+    if uv < 0.5 {
+        "uv-index".into()
+    } else {
+        format!("uv-index-{}", (uv.round() as i32).min(11))
+    }
+}
+
+// US AQI scale → label + RGB color.
+pub fn aqi_level(aqi: i32) -> (&'static str, u32) {
+    match aqi {
+        a if a <= 50 => ("Bueno", 0x4ADE80),
+        a if a <= 100 => ("Moderado", 0xFACC15),
+        a if a <= 150 => ("Dañino para grupos sensibles", 0xFB923C),
+        a if a <= 200 => ("Dañino", 0xF87171),
+        a if a <= 300 => ("Muy dañino", 0xC084FC),
+        _ => ("Peligroso", 0x9F1239),
+    }
+}
+
+// Moon phase ids from the backend (/api/astro, Solunatus) → label + Meteocons icon.
+pub fn moon_phase(id: &str) -> (&'static str, &'static str) {
+    match id {
+        "new_moon" => ("Luna nueva", "moon-new"),
+        "waxing_crescent" => ("Luna creciente", "moon-waxing-crescent"),
+        "first_quarter" => ("Cuarto creciente", "moon-first-quarter"),
+        "waxing_gibbous" => ("Gibosa creciente", "moon-waxing-gibbous"),
+        "full_moon" => ("Luna llena", "moon-full"),
+        "waning_gibbous" => ("Gibosa menguante", "moon-waning-gibbous"),
+        "last_quarter" => ("Cuarto menguante", "moon-last-quarter"),
+        "waning_crescent" => ("Luna menguante", "moon-waning-crescent"),
+        _ => ("—", "not-available"),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Theme {
+    Light,
+    Dark,
+}
+
+// Light from 07:00 to 18:29 local time (same rule as themeAt() on the web).
+pub fn theme_at(minutes_of_day: u32) -> Theme {
+    if (7 * 60..18 * 60 + 30).contains(&minutes_of_day) {
+        Theme::Light
+    } else {
+        Theme::Dark
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Nowcast {
+    pub in_minutes: u32,
+    pub duration_minutes: u32,
+    pub peak_mm_h: f64,
+    pub intensity: &'static str,
+}
+
+// Next rain episode in 15-minute slots (mm per slot).
+pub fn nowcast(times: &[String], mm: &[f64], now: &str) -> Option<Nowcast> {
+    let now16 = &now[..now.len().min(16)];
+    let start = times.iter().position(|t| t.as_str() >= now16).unwrap_or(0);
+    let slots = &mm[start.min(mm.len())..];
+    let first = slots.iter().position(|v| *v >= 0.1)?;
+    let end = first + slots[first..].iter().take_while(|v| **v >= 0.1).count();
+    let peak = slots[first..end].iter().cloned().fold(0.0, f64::max) * 4.0;
+    let intensity = if peak < 2.5 {
+        "ligera"
+    } else if peak < 7.6 {
+        "moderada"
+    } else {
+        "fuerte"
+    };
+    Some(Nowcast {
+        in_minutes: first as u32 * 15,
+        duration_minutes: (end - first) as u32 * 15,
+        peak_mm_h: peak,
+        intensity,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtremeAlert {
+    pub kind: &'static str,
+    pub title: &'static str,
+    pub detail: String,
+    pub at: String,
+}
+
+pub fn alert_icon(kind: &str) -> &'static str {
+    match kind {
+        "hail" => "hail",
+        "storm" => "thunderstorms",
+        "rain" => "rain",
+        "wind" => "wind",
+        "heat" => "thermometer-warmer",
+        "frost" => "thermometer-colder",
+        "uv" => "uv-index-11",
+        "cyclone" => "hurricane",
+        _ => "not-available",
+    }
+}
+
+// Extreme-weather thresholds over the next `hours` from index `start`: first hour hit and worst value.
+// Derived from the model, not an official warning.
+pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAlert> {
+    let idx: Vec<usize> = (start..(start + hours).min(h.time.len())).collect();
+    let rule = |kind: &'static str,
+                title: &'static str,
+                hit: &dyn Fn(usize) -> bool,
+                value: &dyn Fn(usize) -> f64,
+                min: bool,
+                detail: &dyn Fn(f64) -> String| {
+        let hits: Vec<usize> = idx.iter().copied().filter(|&i| hit(i)).collect();
+        let first = *hits.first()?;
+        let vals = hits.iter().map(|&i| value(i));
+        let worst = if min {
+            vals.fold(f64::INFINITY, f64::min)
+        } else {
+            vals.fold(f64::NEG_INFINITY, f64::max)
+        };
+        Some(ExtremeAlert {
+            kind,
+            title,
+            detail: detail(worst),
+            at: h.time[first].clone(),
+        })
+    };
+    let code = |i: usize| h.weather_code[i];
+    let hail = rule(
+        "hail",
+        "Tormenta con granizo",
+        &|i| code(i) == 96 || code(i) == 99,
+        &|i| code(i) as f64,
+        false,
+        &|_| "Posible granizo y actividad eléctrica.".into(),
+    );
+    let storm = if hail.is_some() {
+        None
+    } else {
+        rule(
+            "storm",
+            "Tormenta eléctrica",
+            &|i| code(i) == 95,
+            &|i| code(i) as f64,
+            false,
+            &|_| "Rayos y lluvia fuerte posibles.".into(),
+        )
+    };
+    [
+        hail,
+        storm,
+        rule(
+            "rain",
+            "Lluvia intensa",
+            &|i| h.precipitation[i] >= 15.0,
+            &|i| h.precipitation[i],
+            false,
+            &|v| format!("Hasta {} mm en una hora.", v.round()),
+        ),
+        rule(
+            "wind",
+            "Rachas fuertes",
+            &|i| h.wind_gusts[i] >= 70.0,
+            &|i| h.wind_gusts[i],
+            false,
+            &|v| format!("Rachas de hasta {} km/h.", v.round()),
+        ),
+        rule(
+            "heat",
+            "Calor extremo",
+            &|i| h.apparent_temperature[i] >= 40.0,
+            &|i| h.apparent_temperature[i],
+            false,
+            &|v| format!("Sensación térmica de hasta {}°C.", v.round()),
+        ),
+        rule(
+            "frost",
+            "Helada",
+            &|i| h.temperature[i] <= 0.0,
+            &|i| h.temperature[i],
+            true,
+            &|v| format!("Temperatura de hasta {}°C.", v.round()),
+        ),
+        rule(
+            "uv",
+            "Radiación UV extrema",
+            &|i| h.uv_index[i] >= 11.0,
+            &|i| h.uv_index[i],
+            false,
+            &|v| {
+                format!(
+                    "Índice UV de hasta {}. Evita el sol al mediodía.",
+                    v.round()
+                )
+            },
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+// Saffir-Simpson class from maximum sustained wind (km/h).
+pub fn cyclone_class(wind_kmh: f64) -> String {
+    if wind_kmh < 63.0 {
+        "Depresión tropical".into()
+    } else if wind_kmh < 119.0 {
+        "Tormenta tropical".into()
+    } else {
+        format!(
+            "Huracán categoría {}",
+            [154.0, 178.0, 209.0, 252.0]
+                .iter()
+                .filter(|t| wind_kmh >= **t)
+                .count()
+                + 1
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Storm {
+    pub name: Option<String>,
+    pub alert: String,
+    pub wind_kmh: Option<f64>,
+    pub km: i32,
+}
+
+pub fn storm_alert(s: &Storm) -> String {
+    let class = s
+        .wind_kmh
+        .filter(|w| *w > 0.0)
+        .map_or("Ciclón tropical".to_string(), cyclone_class);
+    let line = format!(
+        "{class} {} a {} km de tu ubicación.",
+        s.name.as_deref().unwrap_or(""),
+        s.km
+    );
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+// Notification text for rain start/end at the location, only within the next hour (web: rainAlert).
+pub fn rain_alert(nc: Option<&Nowcast>) -> Option<String> {
+    let nc = nc?;
+    if nc.in_minutes == 0 {
+        Some(format!(
+            "Está lloviendo ({}). Debería terminar en ~{} min.",
+            nc.intensity, nc.duration_minutes
+        ))
+    } else if nc.in_minutes <= 60 {
+        Some(format!(
+            "Lluvia {} en ~{} min, durante ~{} min.",
+            nc.intensity, nc.in_minutes, nc.duration_minutes
+        ))
+    } else {
+        None
+    }
+}
+
+// Notification text for rain on the ring of points around the location (web: nearbyAlert).
+pub fn nearby_alert(points: &[(f64, f64)], km: u32) -> Option<String> {
+    let wet: Vec<_> = points
+        .iter()
+        .filter(|(_, mm)| *mm >= 0.1)
+        .map(|(bearing, _)| wind_dir(*bearing))
+        .collect();
+    (!wet.is_empty()).then(|| format!("Lluvia a {km} km al {} de tu ubicación.", wet.join(", ")))
+}
+
+// "2026-12-16" → "mié" (Sakamoto's day of week).
+pub fn weekday_short(iso: &str) -> &'static str {
+    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let p: Vec<i32> = iso[..10]
+        .split('-')
+        .map(|s| s.parse().unwrap_or(1))
+        .collect();
+    let (m, d) = (p[1], p[2]);
+    let y = if m < 3 { p[0] - 1 } else { p[0] };
+    let dow = (y + y / 4 - y / 100 + y / 400 + T[(m - 1) as usize] + d).rem_euclid(7);
+    ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][dow as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rain_and_nearby_alerts_match_the_web() {
+        let nc = |in_minutes, duration_minutes| Nowcast {
+            in_minutes,
+            duration_minutes,
+            peak_mm_h: 3.0,
+            intensity: "moderada",
+        };
+        assert_eq!(
+            rain_alert(Some(&nc(0, 45))).as_deref(),
+            Some("Está lloviendo (moderada). Debería terminar en ~45 min.")
+        );
+        assert_eq!(
+            rain_alert(Some(&nc(30, 15))).as_deref(),
+            Some("Lluvia moderada en ~30 min, durante ~15 min.")
+        );
+        assert_eq!(rain_alert(Some(&nc(75, 15))), None);
+        assert_eq!(rain_alert(None), None);
+        assert_eq!(
+            nearby_alert(&[(0.0, 0.0), (90.0, 0.4), (180.0, 1.2)], 25).as_deref(),
+            Some("Lluvia a 25 km al E, S de tu ubicación.")
+        );
+        assert_eq!(nearby_alert(&[(0.0, 0.05)], 25), None);
+    }
+
+    #[test]
+    fn nowcast_finds_next_rain_episode() {
+        let t: Vec<String> = ["22:00", "22:15", "22:30", "22:45", "23:00"]
+            .iter()
+            .map(|h| format!("2026-12-15T{h}"))
+            .collect();
+        assert_eq!(nowcast(&t, &[0.0; 5], &t[0]), None);
+        assert_eq!(
+            nowcast(&t, &[0.0, 0.0, 0.5, 1.0, 0.0], "2026-12-15T22:10"),
+            Some(Nowcast {
+                in_minutes: 15,
+                duration_minutes: 30,
+                peak_mm_h: 4.0,
+                intensity: "moderada"
+            })
+        );
+    }
+
+    #[test]
+    fn night_icons_swap_day_for_night() {
+        assert_eq!(sky(0, false).icon, "clear-night");
+        assert_eq!(sky(61, false).icon, "partly-cloudy-night-rain");
+        assert_eq!(sky(3, false).icon, "cloudy");
+    }
+
+    #[test]
+    fn theme_switches_at_0700_and_1830() {
+        assert_eq!(theme_at(6 * 60 + 59), Theme::Dark);
+        assert_eq!(theme_at(7 * 60), Theme::Light);
+        assert_eq!(theme_at(18 * 60 + 29), Theme::Light);
+        assert_eq!(theme_at(18 * 60 + 30), Theme::Dark);
+    }
+
+    #[test]
+    fn wind_dir_wraps() {
+        assert_eq!(wind_dir(0.0), "N");
+        assert_eq!(wind_dir(359.0), "N");
+        assert_eq!(wind_dir(202.0), "SSO");
+    }
+
+    #[test]
+    fn extreme_alerts_report_first_hour_and_worst_value() {
+        let n = 4;
+        let h = Hourly {
+            time: ["12", "13", "14", "15"]
+                .iter()
+                .map(|x| format!("2026-12-16T{x}:00"))
+                .collect(),
+            temperature: vec![5.0, 2.0, -1.0, -3.0],
+            apparent_temperature: vec![38.0, 41.0, 43.0, 30.0],
+            precipitation: vec![0.0, 20.0, 30.0, 0.0],
+            weather_code: vec![95, 96, 3, 0],
+            wind_gusts: vec![20.0; n],
+            uv_index: vec![2.0; n],
+            ..Hourly::default()
+        };
+        let a = extreme_alerts(&h, 0, 24);
+        let got: Vec<(&str, &str)> = a.iter().map(|x| (x.title, x.at.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("Tormenta con granizo", "2026-12-16T13:00"),
+                ("Lluvia intensa", "2026-12-16T13:00"),
+                ("Calor extremo", "2026-12-16T13:00"),
+                ("Helada", "2026-12-16T14:00")
+            ]
+        );
+        assert_eq!(a[1].detail, "Hasta 30 mm en una hora.");
+        assert_eq!(a[3].detail, "Temperatura de hasta -3°C.");
+        assert_eq!(
+            extreme_alerts(&h, 3, 24)
+                .iter()
+                .map(|x| x.title)
+                .collect::<Vec<_>>(),
+            ["Helada"]
+        );
+    }
+
+    #[test]
+    fn cyclone_classes() {
+        assert_eq!(cyclone_class(50.0), "Depresión tropical");
+        assert_eq!(cyclone_class(100.0), "Tormenta tropical");
+        assert_eq!(cyclone_class(130.0), "Huracán categoría 1");
+        assert_eq!(cyclone_class(260.0), "Huracán categoría 5");
+        let s = Storm {
+            name: None,
+            alert: "Green".into(),
+            wind_kmh: None,
+            km: 300,
+        };
+        assert_eq!(storm_alert(&s), "Ciclón tropical a 300 km de tu ubicación.");
+        assert_eq!(
+            storm_alert(&Storm {
+                name: Some("Erick".into()),
+                wind_kmh: Some(130.0),
+                ..s
+            }),
+            "Huracán categoría 1 Erick a 300 km de tu ubicación."
+        );
+    }
+
+    #[test]
+    fn weekday_short_matches_calendar() {
+        assert_eq!(weekday_short("2026-12-16"), "mié");
+        assert_eq!(weekday_short("2027-01-01"), "vie");
+        assert_eq!(weekday_short("2024-03-03"), "dom");
+    }
+}

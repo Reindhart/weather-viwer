@@ -27,6 +27,8 @@ type ApiError = (StatusCode, String);
 const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
 const AIR_URL: &str = "https://air-quality-api.open-meteo.com/v1/air-quality";
 const GEOCODE_URL: &str = "https://nominatim.openstreetmap.org/reverse";
+const PLACES_URL: &str = "https://geocoding-api.open-meteo.com/v1/search";
+const PLACES_TTL: u64 = 86_400;
 
 const CURRENT: &str = "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,dew_point_2m,uv_index";
 const HOURLY: &str = "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,visibility,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,dew_point_2m,is_day";
@@ -226,6 +228,67 @@ fn destination(lat: f64, lon: f64, bearing: f64, km: f64) -> (f64, f64) {
         (lat2.to_degrees() * 100.0).round() / 100.0,
         (lon2.to_degrees() * 100.0).round() / 100.0,
     )
+}
+
+#[derive(Deserialize)]
+struct PlacesQuery {
+    q: String,
+}
+
+// Open-Meteo geocoding (GeoNames) → [{ name, detail, lat, lon }], e.g. "Zapopan" / "Estado de Jalisco, México".
+fn places_list(raw: &Value) -> Vec<Value> {
+    raw["results"].as_array().map_or(vec![], |list| {
+        list.iter()
+            .filter_map(|r| {
+                let detail: Vec<&str> = ["admin1", "country"]
+                    .iter()
+                    .filter_map(|k| r[*k].as_str())
+                    .collect();
+                Some(json!({
+                    "name": r["name"].as_str()?,
+                    "detail": detail.join(", "),
+                    "lat": r["latitude"].as_f64()?,
+                    "lon": r["longitude"].as_f64()?,
+                }))
+            })
+            .collect()
+    })
+}
+
+// Place search for clients without geolocation (desktop).
+async fn places(
+    State(state): State<AppState>,
+    Query(PlacesQuery { q }): Query<PlacesQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let q = q.trim().to_lowercase();
+    if !(2..=80).contains(&q.chars().count()) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "la búsqueda debe tener entre 2 y 80 caracteres".into(),
+        ));
+    }
+    let key = format!("places:{q}");
+    if let Some(hit) = cache_get(&state, &key).await {
+        return Ok(([(header::CONTENT_TYPE, "application/json")], hit));
+    }
+    let query = [
+        ("name", q.clone()),
+        ("count", "6".to_string()),
+        ("language", "es".to_string()),
+        ("format", "json".to_string()),
+    ];
+    let raw = fetch_json(&state.http, PLACES_URL, &query)
+        .await
+        .map_err(|e| {
+            tracing::error!("open-meteo geocoding: {e}");
+            (
+                StatusCode::BAD_GATEWAY,
+                "buscador de lugares no disponible".to_string(),
+            )
+        })?;
+    let body = serde_json::to_vec(&json!({ "places": places_list(&raw) })).unwrap();
+    cache_set(&state, &key, &body, PLACES_TTL).await;
+    Ok(([(header::CONTENT_TYPE, "application/json")], body))
 }
 
 // Current precipitation on a ring of 8 points around the user, for "rain within radius" alerts.
@@ -489,6 +552,7 @@ async fn main() {
         .route("/api/nearby", get(nearby))
         .route("/api/astro", get(astro))
         .route("/api/storms", get(storms))
+        .route("/api/places", get(places))
         .with_state(state);
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
@@ -512,6 +576,23 @@ mod tests {
             Some("Jalisco")
         );
         assert_eq!(place_name(&json!({})), None);
+    }
+
+    #[test]
+    fn places_list_keeps_named_results_with_coordinates() {
+        let raw = json!({ "results": [
+            { "name": "Zapopan", "admin1": "Estado de Jalisco", "country": "México", "latitude": 20.72, "longitude": -103.39 },
+            { "name": "Sin coordenadas" },
+            { "name": "Mónaco", "latitude": 43.73, "longitude": 7.42 }
+        ]});
+        assert_eq!(
+            places_list(&raw),
+            [
+                json!({ "name": "Zapopan", "detail": "Estado de Jalisco, México", "lat": 20.72, "lon": -103.39 }),
+                json!({ "name": "Mónaco", "detail": "", "lat": 43.73, "lon": 7.42 }),
+            ]
+        );
+        assert!(places_list(&json!({})).is_empty());
     }
 
     #[test]

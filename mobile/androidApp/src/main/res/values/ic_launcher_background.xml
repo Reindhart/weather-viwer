@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tailwind sky-100, the app's light palette. -->
+    <color name="ic_launcher_background">#E0F2FE</color>
+</resources>
