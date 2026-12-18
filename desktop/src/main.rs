@@ -1,5 +1,7 @@
 //! Weather Viwer for desktop (Iced). Same layout, palette and icons as the web (web/src/routes/+page.svelte)
 //! and the mobile app; data from the backend (api.rs), radar map on a canvas (map.rs).
+// Release builds are a GUI app on Windows: no console window behind it.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
 mod art;

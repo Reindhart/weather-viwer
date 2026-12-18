@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -39,8 +40,22 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+    // Release key from mobile/keystore.properties (git-ignored): storeFile, storePassword, keyAlias, keyPassword.
+    val keystoreFile = rootProject.file("keystore.properties")
+    val keystore = if (keystoreFile.exists()) Properties().also { p -> keystoreFile.inputStream().use { p.load(it) } } else null
+    signingConfigs {
+        if (keystore != null) create("release") {
+            storeFile = rootProject.file(keystore.getProperty("storeFile"))
+            storePassword = keystore.getProperty("storePassword")
+            keyAlias = keystore.getProperty("keyAlias")
+            keyPassword = keystore.getProperty("keyPassword")
+        }
+    }
     buildTypes {
         release {
+            // shortcut: without keystore.properties the release APK is signed with the debug key (installable,
+            // not publishable); create the keystore before handing the APK to anyone else.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
