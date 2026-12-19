@@ -99,6 +99,15 @@ pub const OWM_SCALES: [Scale; 4] = [
     },
 ];
 
+/// Radar legend colour (ARGB) for a rain rate in mm/h, on the legend's bands; None when too light to draw.
+pub fn rain_color(mm_per_hour: f64) -> Option<u32> {
+    const STOPS: [f64; 7] = [0.1, 0.5, 2.5, 10.0, 50.0, 100.0, 205.0];
+    STOPS
+        .iter()
+        .rposition(|s| mm_per_hour >= *s)
+        .map(|i| RAIN_LEVELS[i].color)
+}
+
 pub fn argb(c: u32) -> iced::Color {
     iced::Color::from_rgba8(
         (c >> 16) as u8,

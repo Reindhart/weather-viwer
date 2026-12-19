@@ -19,12 +19,17 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.circleColor
 import org.maplibre.android.style.layers.PropertyFactory.circleRadius
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
+import org.maplibre.android.style.layers.PropertyFactory.fillAntialias
+import org.maplibre.android.style.layers.PropertyFactory.fillColor
+import org.maplibre.android.style.layers.PropertyFactory.fillOpacity
 import org.maplibre.android.style.layers.PropertyFactory.rasterFadeDuration
 import org.maplibre.android.style.layers.PropertyFactory.rasterOpacity
 import org.maplibre.android.style.layers.PropertyFactory.visibility
@@ -32,7 +37,10 @@ import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.RasterSource
 import org.maplibre.android.style.sources.TileSet
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
+import org.maplibre.geojson.Polygon
 
 @Composable
 actual fun RadarMap(lat: Double, lon: Double, state: RadarState, modifier: Modifier, onBearing: (Double) -> Unit) {
@@ -77,6 +85,7 @@ private class RadarController(
     private var zoomedIn = 0
     private var zoomedOut = 0
     private var northed = 0
+    private var drawn: Pair<RainGrid?, Int?>? = null // grid slot on the map, so playback only redraws on change
 
     init {
         MapLibre.getInstance(context)
@@ -139,8 +148,27 @@ private class RadarController(
                 // Every frame is loaded up front and shown by opacity, so playback doesn't wait for tiles.
                 st.addLayerBelow(RasterLayer(id, id).withProperties(rasterOpacity(0f), rasterFadeDuration(0f)), "me")
             }
-            st.getLayer(id)?.setProperties(rasterOpacity(if (s.radar && j == s.current) 0.8f else 0f))
+            st.getLayer(id)?.setProperties(rasterOpacity(if (s.radar && s.slot == null && j == s.current) 0.8f else 0f))
         }
+        val shown = if (s.radar) s.grid to s.slot else null to null
+        if (shown != drawn) {
+            drawn = shown
+            (st.getSource("rain-grid") as? GeoJsonSource)?.setGeoJson(gridCells(shown.first, shown.second))
+        }
+    }
+
+    // The model's forecast squares for one slot, coloured like the radar legend (web: gridCells in RadarMap.svelte).
+    private fun gridCells(g: RainGrid?, slot: Int?): FeatureCollection {
+        val row = slot?.let { g?.mm?.getOrNull(it) } ?: return FeatureCollection.fromFeatures(emptyList())
+        val cells = row.indices.mapNotNull { i ->
+            val color = rainColor(row[i] * 4) ?: return@mapNotNull null // mm per 15 min → mm/h
+            val la = g!!.lat0 + (i / g.n) * g.dlat
+            val lo = g.lon0 + (i % g.n) * g.dlon
+            val (s, n, w, e) = listOf(la - g.dlat / 2, la + g.dlat / 2, lo - g.dlon / 2, lo + g.dlon / 2)
+            val ring = listOf(Point.fromLngLat(w, s), Point.fromLngLat(e, s), Point.fromLngLat(e, n), Point.fromLngLat(w, n), Point.fromLngLat(w, s))
+            Feature.fromGeometry(Polygon.fromLngLats(listOf(ring))).apply { addStringProperty("c", "#%06X".format(color and 0xFFFFFF)) }
+        }
+        return FeatureCollection.fromFeatures(cells)
     }
 
     private fun addStatic(st: Style) {
@@ -151,6 +179,9 @@ private class RadarController(
             st.addSource(RasterSource(o.id, TileSet("2.2.0", owmTileUrl(o.id)).apply { maxZoom = 12f; attribution = "OpenWeather" }, 256))
             st.addLayer(RasterLayer(o.id, o.id).withProperties(rasterOpacity(0.7f), visibility(Property.NONE)))
         }
+        st.addSource(GeoJsonSource("rain-grid", FeatureCollection.fromFeatures(emptyList())))
+        st.addLayer(FillLayer("rain-grid", "rain-grid").withProperties(fillColor(Expression.get("c")), fillOpacity(0.55f), fillAntialias(false)))
+        drawn = null
         st.addSource(GeoJsonSource("me", Point.fromLngLat(lon, lat)))
         st.addLayer(
             CircleLayer("me", "me").withProperties(

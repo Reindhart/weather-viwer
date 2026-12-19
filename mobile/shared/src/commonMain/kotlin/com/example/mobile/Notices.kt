@@ -17,6 +17,21 @@ fun rainAlert(nc: Nowcast?): String? = when {
     else -> null
 }
 
+// "Take an umbrella": first of the next 12 hours (from `start`) with a ≥ 50 % chance of ≥ 0.2 mm, keyed per
+// rain day so it goes out once (web: umbrellaAlert).
+fun umbrellaAlert(h: Hourly, start: Int, now: String): Notice? {
+    val i = (start until minOf(start + 12, h.time.size)).firstOrNull { h.precipitationProbability[it] >= 50 && h.precipitation[it] >= 0.2 }
+        ?: return null
+    val at = h.time[i]
+    val chance = h.precipitationProbability[i]
+    val text = if (at.take(13) == now.take(13)) {
+        "Lleva paraguas: es probable que llueva en tu zona en esta hora ($chance %)."
+    } else {
+        "Lleva paraguas: es probable que llueva en tu zona ${if (at.take(10) == now.take(10)) "hoy" else "mañana"} hacia las ${at.substring(11, 16)} ($chance %)."
+    }
+    return Notice("umbrella@${at.take(10)}", text, DAY_MS)
+}
+
 // Rain on the ring of points around the user, as (bearing°, mm) pairs from /api/nearby (web: nearbyAlert).
 fun nearbyAlert(points: List<Pair<Double, Double>>, km: Int): String? {
     val wet = points.filter { it.second >= 0.1 }
@@ -34,6 +49,7 @@ fun whenLabel(at: String, now: String) = when {
 fun notices(f: Forecast, start: Int, storms: List<Storm>, nearby: String?, n: NotifySettings): List<Notice> = buildList {
     fun alert(a: ExtremeAlert) = "${a.title}, ${whenLabel(a.at, f.current.time)}. ${a.detail}"
     if (n.startEnd) rainAlert(nowcast(f.minutely.time, f.minutely.precipitation, f.current.time))?.let { add(Notice(it, it, HOUR_MS)) }
+    if (n.umbrella) umbrellaAlert(f.hourly, start, f.current.time)?.let { add(it) }
     if (n.radius) nearby?.let { add(Notice(it, it, HOUR_MS)) }
     if (n.extreme) extremeAlerts(f.hourly, start).forEach { add(Notice(it.id, alert(it), ALERT_TTL)) }
     if (n.storms) storms.forEach { add(Notice("storm:${it.name}", stormAlert(it), ALERT_TTL)) }

@@ -5,6 +5,7 @@ import { HEALTH_IDS, type HealthId } from './weather.ts';
 
 export type NotifySettings = {
 	startEnd: boolean;
+	umbrella: boolean;
 	radius: boolean;
 	km: 10 | 25 | 50;
 	extreme: boolean;
@@ -15,6 +16,7 @@ const KEY = 'notify:settings';
 const SENT = 'notify:sent';
 const DEFAULTS: NotifySettings = {
 	startEnd: false,
+	umbrella: false,
 	radius: false,
 	km: 25,
 	extreme: false,
@@ -60,6 +62,7 @@ export function send(
 // Every switch as the backend names it (push::KINDS); "radius" goes with `km`.
 export const pushKinds = (s: NotifySettings): string[] => [
 	...(s.startEnd ? ['start_end'] : []),
+	...(s.umbrella ? ['umbrella'] : []),
 	...(s.radius ? ['radius'] : []),
 	...(s.extreme ? ['extreme'] : []),
 	...(s.storms ? ['storms'] : []),

@@ -16,10 +16,11 @@ use web_push_native::jwt_simple::algorithms::{
 use web_push_native::jwt_simple::claims::Claims;
 use web_push_native::{Auth, WebPushBuilder, p256::PublicKey};
 
-/// Alerts a browser can ask for: the web's rain start/end, rain ring, extreme and cyclone switches plus
+/// Alerts a browser can ask for: the web's rain start/end, umbrella, rain ring, extreme and cyclone switches plus
 /// weather::HEALTH_IDS. "radius" also needs `radius_km`.
-pub const KINDS: [&str; 11] = [
+pub const KINDS: [&str; 12] = [
     "start_end",
+    "umbrella",
     "radius",
     "extreme",
     "storms",
@@ -374,9 +375,10 @@ const ROUND: Duration = Duration::from_secs(15 * 60);
 // Rain soon/now and the ring change by the minute: once an hour. Forecast alerts: once per 12 h, as on the web.
 const RAIN_TTL: i64 = 3_600;
 const FORECAST_TTL: i64 = 12 * 3_600;
+const UMBRELLA_TTL: i64 = 24 * 3_600; // keyed per rain day: one a day at most
 // A push nobody can deliver within an hour is stale weather: the push service drops it.
 const PUSH_TTL: Duration = Duration::from_secs(3_600);
-const HOURLY: &str = "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,visibility,wind_speed_10m,wind_gusts_10m,uv_index,dew_point_2m";
+const HOURLY: &str = "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,visibility,wind_speed_10m,wind_gusts_10m,uv_index,dew_point_2m";
 
 struct Target {
     id: i64,
@@ -511,6 +513,7 @@ async fn send_round(
         };
         let extreme = alerts::extreme(&forecast);
         let rain = alerts::rain(&forecast);
+        let umbrella = alerts::umbrella(&forecast);
         let storms = storm_list
             .as_ref()
             .map_or(vec![], |l| alerts::storms(&crate::near_storms(l, lat, lon)));
@@ -520,6 +523,9 @@ async fn send_round(
             let mut due: Vec<(Alert, i64)> = vec![];
             if t.wants("start_end") {
                 due.extend(rain.clone().map(|a| (a, RAIN_TTL)));
+            }
+            if t.wants("umbrella") {
+                due.extend(umbrella.clone().map(|a| (a, UMBRELLA_TTL)));
             }
             if let (true, Some(km)) = (t.wants("radius"), t.radius_km) {
                 let a = match rings.get(&km) {

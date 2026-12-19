@@ -1,0 +1,21 @@
+Copyright (c) 2026 Joan Alejandro Piña Puga
+All rights reserved, except as expressly granted under the license below.
+
+================================================================================
+SOURCE-AVAILABLE / NONCOMMERCIAL LICENSE NOTICE
+
+This entire repository—including the backend engine (/backend) and all client applications (/web, /mobile, /desktop)—is governed by the PolyForm Noncommercial License 1.0.0.
+• Full License Text: See /backend/LICENSE, /web/LICENSE, /mobile/LICENSE, and /desktop/LICENSE (or https://polyformproject.org/licenses/noncommercial/1.0.0/).
+• Summary of Terms: You may copy, modify, and use this software strictly for personal, educational, research, or noncommercial purposes. Commercial use, monetization, paid hosting, or distribution of commercial clones is strictly prohibited without prior written permission from the copyright holder.
+
+================================================================================
+THIRD-PARTY SOFTWARE & DATA ATTRIBUTIONS
+
+1. Open-Source Dependencies:
+Compiled binaries and distributions include third-party open-source libraries (licensed under MIT, Apache-2.0, BSD, ISC, etc.). See /THIRD_PARTY_NOTICES.md for full copyright notices and license texts.
+2. Meteorological & Geospatial Data Providers:
+	• Open-Meteo: Weather and air quality data licensed under CC BY 4.0 (https://open-meteo.com/).
+	• NOAA / NHC / NASA GIBS: Public domain satellite imagery and tropical cyclone GIS data.
+	• RainViewer API: Meteorological radar tiles subject to RainViewer API terms.
+	• OpenFreeMap / OpenStreetMap: Vector map tiles and cartographic data licensed under ODbL / OpenMapTiles terms (© OpenMapTiles, © OpenStreetMap contributors).
+	• OpenWeather: Optional map layers (clouds, temperature, wind, pressure), data licensed under CC BY-SA 4.0 and subject to OpenWeather's terms; self-hosted instances need their own API key.

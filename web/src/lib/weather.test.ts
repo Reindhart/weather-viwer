@@ -17,6 +17,7 @@ import {
 	sky,
 	stormAlert,
 	themeAt,
+	umbrellaAlert,
 	windDir
 } from './weather.ts';
 
@@ -31,6 +32,30 @@ test('nowcast finds next rain episode', () => {
 	assert.equal(nowcast(t, [0, 0, 0, 0, 0], t[0]), null);
 	const r = nowcast(t, [0, 0, 0.5, 1, 0], '2026-12-15T22:10');
 	assert.deepEqual(r, { inMinutes: 15, durationMinutes: 30, peakMmH: 4, intensity: 'moderada' });
+});
+
+test('umbrella names the first likely hour of the next 12', () => {
+	const time = [...Array(48).keys()].map(
+		(i) => `2026-12-${16 + Math.floor(i / 24)}T${String(i % 24).padStart(2, '0')}:00`
+	);
+	const h = {
+		time,
+		precipitation_probability: Array(48).fill(10),
+		precipitation: Array(48).fill(0)
+	};
+	assert.equal(umbrellaAlert(h, 10, '2026-12-16T10:15'), null);
+	h.precipitation_probability[14] = 40; // likely enough? no
+	h.precipitation[14] = 1;
+	h.precipitation_probability[15] = 60; // just a trace
+	h.precipitation[15] = 0.1;
+	h.precipitation_probability[17] = 70;
+	h.precipitation[17] = 0.6;
+	assert.deepEqual(umbrellaAlert(h, 10, '2026-12-16T10:15'), {
+		key: 'umbrella@2026-12-16',
+		text: 'Lleva paraguas: es probable que llueva en tu zona hoy hacia las 17:00 (70 %).'
+	});
+	// Past the 12-hour window: not yet.
+	assert.equal(umbrellaAlert(h, 0, '2026-12-16T00:00')?.key, undefined);
 });
 
 test('rain alerts', () => {

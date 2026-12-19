@@ -127,6 +127,26 @@ export function rainAlert(nc: Nowcast): string | null {
 	return null;
 }
 
+// "Take an umbrella": first of the next 12 hours (from `start`) with a ≥ 50 % chance of ≥ 0.2 mm, keyed per
+// rain day so it goes out once. `now` is the forecast's current time. Same rule in every port (alerts.rs).
+export function umbrellaAlert(
+	h: { time: string[]; precipitation_probability: number[]; precipitation: number[] },
+	start: number,
+	now: string
+): { key: string; text: string } | null {
+	const i = nextHours(h, start, 12).find(
+		(i) => h.precipitation_probability[i] >= 50 && h.precipitation[i] >= 0.2
+	);
+	if (i === undefined) return null;
+	const at = h.time[i];
+	const chance = Math.round(h.precipitation_probability[i]);
+	const text =
+		at.slice(0, 13) === now.slice(0, 13)
+			? `Lleva paraguas: es probable que llueva en tu zona en esta hora (${chance} %).`
+			: `Lleva paraguas: es probable que llueva en tu zona ${at.slice(0, 10) === now.slice(0, 10) ? 'hoy' : 'mañana'} hacia las ${at.slice(11, 16)} (${chance} %).`;
+	return { key: `umbrella@${at.slice(0, 10)}`, text };
+}
+
 export type Hourly = {
 	time: string[];
 	temperature_2m: number[];

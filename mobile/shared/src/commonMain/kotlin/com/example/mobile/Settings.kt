@@ -37,7 +37,7 @@ data class Settings(
 
     fun encode(): String = listOf(
         "temp" to temp.name, "wind" to wind.name, "pressure" to pressure.name, "theme" to theme.name,
-        "night" to nightRefresh, "n.startEnd" to notify.startEnd, "n.radius" to notify.radius, "n.km" to notify.km,
+        "night" to nightRefresh, "n.startEnd" to notify.startEnd, "n.umbrella" to notify.umbrella, "n.radius" to notify.radius, "n.km" to notify.km,
         "n.extreme" to notify.extreme, "n.storms" to notify.storms, "n.health" to notify.health.joinToString(","),
     ).joinToString("\n") { (k, v) -> "$k=$v" }
 
@@ -54,7 +54,7 @@ data class Settings(
                 theme = ThemeMode.entries.firstOrNull { it.name == m["theme"] } ?: d.theme,
                 nightRefresh = b("night", d.nightRefresh),
                 notify = NotifySettings(
-                    startEnd = b("n.startEnd", false), radius = b("n.radius", false),
+                    startEnd = b("n.startEnd", false), umbrella = b("n.umbrella", false), radius = b("n.radius", false),
                     km = m["n.km"]?.toIntOrNull()?.takeIf { it in listOf(10, 25, 50) } ?: 25,
                     extreme = b("n.extreme", false), storms = b("n.storms", false),
                     health = m["n.health"].orEmpty().split(',').filter { it in HEALTH_IDS }.toSet(),

@@ -7,6 +7,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.long
 
 // Radar data, same sources as web/src/lib/RadarMap.svelte. The client asks RainViewer and NASA directly (no key).
@@ -36,6 +39,32 @@ fun radarTileUrl(host: String, f: RadarFrame, size: Int = 256) = "$host${f.path}
 
 suspend fun fetchRadarFrames(http: HttpClient): RadarFrames = parseRainViewer(http.get(RAINVIEWER_URL).bodyAsText())
 
+/** /api/rain-grid: the model's precipitation (mm per 15 min) on an n×n grid around the user, `mm[slot][point]`,
+ * points row by row from the south-west centre (lat0, lon0). The radar's "prediction": RainViewer's is paid. */
+data class RainGrid(
+    val n: Int, val lat0: Double, val lon0: Double, val dlat: Double, val dlon: Double,
+    val times: List<Long>, val mm: List<List<Double>>,
+)
+
+fun parseRainGrid(json: String): RainGrid {
+    val o = Json.parseToJsonElement(json).jsonObject
+    fun num(k: String) = o.getValue(k).jsonPrimitive.double
+    return RainGrid(
+        n = o.getValue("n").jsonPrimitive.int, lat0 = num("lat0"), lon0 = num("lon0"), dlat = num("dlat"), dlon = num("dlon"),
+        times = o.getValue("times").jsonArray.map { it.jsonPrimitive.long },
+        mm = o.getValue("mm").jsonArray.map { row -> row.jsonArray.map { it.jsonPrimitive.doubleOrNull ?: 0.0 } },
+    )
+}
+
+// Optional: without it the timeline just ends at the newest radar frame.
+suspend fun fetchRainGrid(http: HttpClient, lat: Double, lon: Double): RainGrid? =
+    runCatching { parseRainGrid(fetchText(http, "/api/rain-grid?lat=$lat&lon=$lon")) }.getOrNull()
+
+// Radar legend colour for a rain rate (mm/h), on the legend's bands; null when too light to draw.
+private val RAIN_STOPS = listOf(0.1, 0.5, 2.5, 10.0, 50.0, 100.0, 205.0)
+fun rainColor(mmPerHour: Double): Long? =
+    RAIN_STOPS.indexOfLast { mmPerHour >= it }.takeIf { it >= 0 }?.let { RAIN_LEVELS[it].color }
+
 // What the native map draws; the Compose controls own it.
 /** Zoom the radar opens at and the recenter button flies back to: close enough for streets (radar tiles
  * overzoom past 7). Same value in every port. */
@@ -54,6 +83,8 @@ data class RadarState(
     val zoomIn: Int = 0,
     val zoomOut: Int = 0,
     val north: Int = 0,
+    val grid: RainGrid? = null,
+    val slot: Int? = null, // grid slot to draw (a future moment of the timeline), or none
 )
 
 // RainViewer "Universal Blue" from 10 to 65 dBZ (web/src/lib/legend.ts RAIN_GRADIENT).

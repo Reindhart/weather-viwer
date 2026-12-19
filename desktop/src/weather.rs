@@ -475,6 +475,30 @@ pub fn rain_alert(nc: Option<&Nowcast>) -> Option<String> {
     }
 }
 
+/// "Take an umbrella": first of the next 12 hours (from `start`) with a ≥ 50 % chance of ≥ 0.2 mm, as
+/// (key, text) keyed per rain day so it goes out once (web: umbrellaAlert).
+pub fn umbrella_alert(h: &Hourly, start: usize, now: &str) -> Option<(String, String)> {
+    let i = (start..(start + 12).min(h.time.len()))
+        .find(|&i| h.precipitation_probability[i] >= 50 && h.precipitation[i] >= 0.2)?;
+    let at = &h.time[i];
+    let chance = h.precipitation_probability[i];
+    let cut = |s: &str, n: usize| s.get(..n).unwrap_or(s).to_string();
+    let text = if cut(at, 13) == cut(now, 13) {
+        format!("Lleva paraguas: es probable que llueva en tu zona en esta hora ({chance} %).")
+    } else {
+        let day = if cut(at, 10) == cut(now, 10) {
+            "hoy"
+        } else {
+            "mañana"
+        };
+        format!(
+            "Lleva paraguas: es probable que llueva en tu zona {day} hacia las {} ({chance} %).",
+            at.get(11..16).unwrap_or("")
+        )
+    };
+    Some((format!("umbrella@{}", cut(at, 10)), text))
+}
+
 // Notification text for rain on the ring of points around the location (web: nearbyAlert).
 pub fn nearby_alert(points: &[(f64, f64)], km: u32) -> Option<String> {
     let wet: Vec<_> = points
@@ -627,6 +651,31 @@ mod tests {
             Some("Lluvia a 25 km al E, S de tu ubicación.")
         );
         assert_eq!(nearby_alert(&[(0.0, 0.05)], 25), None);
+    }
+
+    #[test]
+    fn umbrella_matches_the_web() {
+        // Same case as web/src/lib/weather.test.ts.
+        let mut h = crate::model::mock_forecast().hourly;
+        let n = h.time.len().min(48);
+        h.time = (0..n)
+            .map(|i| format!("2026-12-{}T{:02}:00", 16 + i / 24, i % 24))
+            .collect();
+        h.precipitation_probability = vec![10; n];
+        h.precipitation = vec![0.0; n];
+        for (i, p, mm) in [(14, 40, 1.0), (15, 60, 0.1), (17, 70, 0.6)] {
+            h.precipitation_probability[i] = p;
+            h.precipitation[i] = mm;
+        }
+        assert_eq!(
+            umbrella_alert(&h, 10, "2026-12-16T10:15"),
+            Some((
+                "umbrella@2026-12-16".to_string(),
+                "Lleva paraguas: es probable que llueva en tu zona hoy hacia las 17:00 (70 %)."
+                    .to_string()
+            ))
+        );
+        assert_eq!(umbrella_alert(&h, 0, "2026-12-16T00:00"), None);
     }
 
     #[test]

@@ -47,6 +47,19 @@ class NoticesTest {
     }
 
     @Test
+    fun umbrellaMatchesTheWeb() {
+        // Same case as web/src/lib/weather.test.ts.
+        val time = (0 until 48).map { "2026-12-${16 + it / 24}T${(it % 24).toString().padStart(2, '0')}:00" }
+        val prob = MutableList(48) { 10 }.apply { this[14] = 40; this[15] = 60; this[17] = 70 }
+        val mm = MutableList(48) { 0.0 }.apply { this[14] = 1.0; this[15] = 0.1; this[17] = 0.6 }
+        val hh = h.copy(time = time, precipitationProbability = prob, precipitation = mm)
+        val u = umbrellaAlert(hh, 10, "2026-12-16T10:15")!!
+        assertEquals("umbrella@2026-12-16", u.key)
+        assertEquals("Lleva paraguas: es probable que llueva en tu zona hoy hacia las 17:00 (70 %).", u.text)
+        assertNull(umbrellaAlert(hh, 0, "2026-12-16T00:00"))
+    }
+
+    @Test
     fun widgetReadingsCarryTheGlossaryRange() {
         val f = MOCK_FORECAST
         val uv = reading("uv", f, Settings(), 12 * 60)!!

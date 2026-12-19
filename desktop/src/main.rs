@@ -18,7 +18,7 @@ mod tray;
 mod weather;
 mod widgets;
 
-use api::{Coords, RadarFrame};
+use api::{Coords, RadarFrame, RainGrid};
 use charts::{AqiRing, Lines, SunMoon, rgb};
 use iced::widget::{
     button, canvas, center, column, container, image, mouse_area, opaque, row, rule, scrollable,
@@ -143,6 +143,8 @@ enum Msg {
     Vector(TileId, Result<Arc<mvt::Tile>, String>),
     Raster(String, Result<Vec<u8>, String>),
     Frames(Result<Vec<RadarFrame>, String>),
+    Grid(Coords, Result<RainGrid, String>),
+    Prediction,
     Owm(bool),
     // Windows, tray and widgets
     Shell(tray::Shell),
@@ -164,6 +166,7 @@ enum Msg {
     Panel,
     // Notifications
     NotifyStartEnd(bool),
+    NotifyUmbrella(bool),
     NotifyRadius(bool),
     NotifyKm(u32),
     NotifyExtreme(bool),
@@ -196,6 +199,7 @@ struct App {
     view: View,
     tiles: Tiles,
     frames: Vec<RadarFrame>,
+    grid: Option<RainGrid>, // the model's forecast, which the timeline plays after the newest frame
     frame: usize,
     playing: bool,
     rain: bool,
@@ -247,6 +251,7 @@ impl App {
             view: View::new(coords.lat, coords.lon),
             tiles: Tiles::default(),
             frames: vec![],
+            grid: None,
             frame: 0,
             playing: false,
             rain: true,
@@ -383,6 +388,11 @@ impl App {
                 notify::send(&m, &m, notify::HOUR_MS);
             }
         }
+        if n.umbrella
+            && let Some((key, text)) = umbrella_alert(&f.hourly, start_hour(f), &f.current.time)
+        {
+            notify::send(&text, &key, 24 * notify::HOUR_MS);
+        }
         // Each alert notifies once per 12 h (per rule and day; per name for cyclones).
         let ttl = 12 * notify::HOUR_MS;
         if n.extreme {
@@ -436,6 +446,7 @@ impl App {
         Task::batch([
             Task::perform(api::fetch_weather(c), move |r| Msg::Weather(c, r)),
             Task::perform(api::fetch_storms(c), move |r| Msg::Storms(c, r)),
+            Task::perform(api::fetch_rain_grid(c), move |r| Msg::Grid(c, r)),
         ])
     }
 
@@ -448,6 +459,51 @@ impl App {
         self.loading = true;
         self.failed = false;
         Task::batch([self.load(), self.fetch_tiles()])
+    }
+
+    // Timeline past the newest radar frame: grid slots still ahead of it (web: `future` in RadarMap.svelte).
+    fn future(&self) -> Vec<usize> {
+        let newest = self.frames.last().map_or(0, |f| f.time);
+        self.grid.as_ref().map_or(vec![], |g| {
+            (0..g.times.len())
+                .filter(|&i| g.times[i] > newest)
+                .collect()
+        })
+    }
+
+    // Last timeline index: radar frames first, then the forecast slots.
+    fn end(&self) -> usize {
+        (self.frames.len() + self.future().len()).saturating_sub(1)
+    }
+
+    // The grid slot on screen, when the timeline is past the radar.
+    fn slot(&self) -> Option<usize> {
+        self.frame
+            .checked_sub(self.frames.len())
+            .and_then(|k| self.future().get(k).copied())
+    }
+
+    // The forecast squares for the slot on screen, coloured like the radar legend.
+    fn cells(&self) -> Vec<(f64, f64, f64, f64, iced::Color)> {
+        let (Some(g), Some(t), true) = (&self.grid, self.slot(), self.rain) else {
+            return vec![];
+        };
+        g.mm[t]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, mm)| {
+                let c = legend::rain_color(mm * 4.0)?; // mm per 15 min → mm/h
+                let la = g.lat0 + (i / g.n) as f64 * g.dlat;
+                let lo = g.lon0 + (i % g.n) as f64 * g.dlon;
+                Some((
+                    la - g.dlat / 2.0,
+                    la + g.dlat / 2.0,
+                    lo - g.dlon / 2.0,
+                    lo + g.dlon / 2.0,
+                    legend::argb(c),
+                ))
+            })
+            .collect()
     }
 
     // What the map draws on top of the base map: satellite, OpenWeather layers, then the radar frame.
@@ -812,6 +868,7 @@ impl App {
             }
             Msg::Panel => self.panel = !self.panel,
             Msg::NotifyStartEnd(v) => self.set_notify(|n| n.start_end = v),
+            Msg::NotifyUmbrella(v) => self.set_notify(|n| n.umbrella = v),
             Msg::NotifyRadius(v) => self.set_notify(|n| n.radius = v),
             Msg::NotifyKm(km) => self.set_notify(|n| n.km = km),
             Msg::NotifyExtreme(v) => self.set_notify(|n| n.extreme = v),
@@ -842,15 +899,15 @@ impl App {
             Msg::Legend => self.legend = !self.legend,
             Msg::Info(i) => self.info = i,
             Msg::Play => {
-                self.playing = !self.playing && !self.frames.is_empty();
+                self.playing = !self.playing && self.end() > 0;
                 self.prefetch = true;
                 return self.fetch_tiles();
             }
             Msg::Pump => return self.fetch_tiles(),
-            Msg::Tick => self.frame = (self.frame + 1) % self.frames.len().max(1),
+            Msg::Tick => self.frame = (self.frame + 1) % (self.end() + 1),
             Msg::Anim => {}
             Msg::Frame(i) => {
-                self.frame = i.min(self.frames.len().saturating_sub(1));
+                self.frame = i.min(self.end());
                 self.playing = false;
                 self.prefetch = true;
                 return self.fetch_tiles();
@@ -891,12 +948,34 @@ impl App {
                 }
             }
             Msg::Frames(Ok(frames)) => {
-                // Stay on "live" across refreshes; otherwise keep the index if it still exists.
-                let live = self.frame + 1 >= self.frames.len();
+                // Stay on "live" across refreshes, and a forecast moment at its distance from it;
+                // otherwise keep the index if it still exists.
+                let old = self.frames.len();
+                let live = !self.playing && self.frame + 1 == old;
+                let ahead = self.frame.checked_sub(old);
                 self.frames = frames;
-                if live || self.frame >= self.frames.len() {
-                    self.frame = self.frames.len().saturating_sub(1);
-                }
+                let last = self.frames.len().saturating_sub(1);
+                self.frame = match ahead {
+                    _ if live || old == 0 => last,
+                    Some(k) => (self.frames.len() + k).min(self.end()),
+                    None => self.frame.min(last),
+                };
+                return self.fetch_tiles();
+            }
+            Msg::Grid(c, Ok(g)) if c == self.coords => {
+                self.grid = Some(g);
+                self.frame = self.frame.min(self.end());
+            }
+            Msg::Grid(_, Err(e)) => eprintln!("rain grid: {e}"),
+            Msg::Grid(..) => {} // optional: without it the timeline ends at the newest radar frame
+            Msg::Prediction => {
+                self.playing = false;
+                let last = self.frames.len().saturating_sub(1);
+                self.frame = if self.frame > last {
+                    last
+                } else {
+                    (last + 1).min(self.end())
+                };
                 return self.fetch_tiles();
             }
             Msg::Frames(Err(e)) => eprintln!("radar frames: {e}"),
@@ -1010,6 +1089,12 @@ impl App {
             }))
             .height(Fill)
             .style(quiet_scroll(p)),
+        );
+        // Open-Meteo's CC BY 4.0 asks for visible credit; the map credits its own sources on the canvas.
+        let left = left.push(
+            text("Datos: Open-Meteo (CC BY 4.0) · Íconos: Meteocons, Lucide")
+                .size(11)
+                .color(p.muted),
         );
         let body = row![left, self.radar(p)].spacing(20).height(Fill);
         let bg = iced::gradient::Linear::new(Radians(std::f32::consts::PI))
@@ -2023,6 +2108,7 @@ impl App {
                 rasters: self.rasters(false),
                 dark: self.dark(),
                 me: (self.coords.lat, self.coords.lon),
+                cells: self.cells(),
                 on: Msg::Map,
             })
             .width(Fill)
@@ -2083,16 +2169,23 @@ impl App {
                 .color(p.muted)
                 .into();
         };
+        let end = self.end();
+        let ahead = self.slot().zip(self.grid.as_ref()).map(|(t, g)| g.times[t]);
         let f = &self.frames[self.frame.min(last)];
+        let time = ahead.unwrap_or(f.time);
         // Frame times in the place's local time (the forecast's UTC offset; UTC until it arrives).
-        let local = (f.time + self.f.as_ref().map_or(0, |f| f.utc_offset)).rem_euclid(86_400);
+        let local = (time + self.f.as_ref().map_or(0, |f| f.utc_offset)).rem_euclid(86_400);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(f.time, |d| d.as_secs() as i64);
-        let ago = text(format!("hace {} min", ((now - f.time) / 60).max(0)))
-            .size(13)
-            .color(p.muted);
-        let status: Element<_> = if self.frame >= last {
+        let ago = match ahead {
+            Some(t) => {
+                text(format!("en {} min (predicción)", ((t - now) / 60).max(0))).color(p.accent)
+            }
+            None => text(format!("hace {} min", ((now - f.time) / 60).max(0))).color(p.muted),
+        }
+        .size(13);
+        let status: Element<_> = if self.frame == last && !self.playing {
             row![text("EN VIVO").size(12).font(BOLD).color(DANGER), ago]
                 .spacing(8)
                 .align_y(Alignment::Center)
@@ -2109,7 +2202,7 @@ impl App {
             .align_y(Alignment::Center)
             .into()
         };
-        row![
+        let controls = row![
             button(lucide(
                 if self.playing { L_PAUSE } else { L_PLAY },
                 18.0,
@@ -2123,14 +2216,39 @@ impl App {
                 .font(MEDIUM)
                 .width(48),
             status,
-            slider(0.0..=last as f32, self.frame.min(last) as f32, |v| {
+            slider(0.0..=end as f32, self.frame.min(end) as f32, |v| {
                 Msg::Frame(v as usize)
             })
             .step(1.0_f32)
             .width(Fill),
+            button(text("Predicción").size(13))
+                .padding([4, 10])
+                .style(pill(p, ahead.is_some()))
+                .on_press_maybe((end > last).then_some(Msg::Prediction)),
         ]
         .spacing(12)
-        .align_y(Alignment::Center)
+        .align_y(Alignment::Center);
+        if end == last {
+            return controls.into();
+        }
+        let dry = self.future().iter().all(|&t| {
+            self.grid.as_ref().is_some_and(|g| {
+                g.mm[t]
+                    .iter()
+                    .all(|mm| legend::rain_color(mm * 4.0).is_none())
+            })
+        });
+        column![
+            controls,
+            text(if dry {
+                "Sin lluvia prevista en la zona las próximas horas."
+            } else {
+                "Tras el último radar, lluvia prevista por el modelo Open-Meteo, no por el radar: cuadros de ~15 km cada 15 min."
+            })
+            .size(12)
+            .color(p.muted),
+        ]
+        .spacing(6)
         .into()
     }
 

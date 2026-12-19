@@ -101,27 +101,42 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
         holdCompass = false
     }
     LaunchedEffect(Unit) { owmDown = !owmAvailable(http) }
+    var grid by remember { mutableStateOf<RainGrid?>(null) }
     val last = (data?.frames?.size ?: 1) - 1
     val live = !playing && current == last
+    // Past the newest radar frame the timeline goes on with the model's forecast (web: RadarMap.svelte).
+    val newest = data?.frames?.lastOrNull()?.time ?: 0L
+    val future = grid?.times?.withIndex()?.filter { it.value > newest }.orEmpty()
+    val end = last + future.size
+    val ahead = future.getOrNull(current - last - 1)
 
     // RainViewer publishes a frame every 10 min; while live, jump to the newest one.
     LaunchedEffect(Unit) {
         while (true) {
             runCatching { fetchRadarFrames(http) }
                 .onSuccess { fresh ->
-                    val wasLive = data == null || (!playing && current == (data!!.frames.size - 1))
+                    val oldLast = (data?.frames?.size ?: 1) - 1
+                    val wasLive = data == null || (!playing && current == oldLast)
                     data = fresh
                     failed = false
-                    if (wasLive) current = fresh.frames.lastIndex.coerceAtLeast(0)
+                    val newLast = fresh.frames.lastIndex.coerceAtLeast(0)
+                    // Live follows the newest frame; a forecast moment keeps its distance from it.
+                    if (wasLive) current = newLast else if (current > oldLast) current = newLast + (current - oldLast)
                 }
                 .onFailure { failed = data == null }
+            delay(REFRESH_MS)
+        }
+    }
+    LaunchedEffect(lat, lon) {
+        while (true) {
+            fetchRainGrid(http, lat, lon)?.let { grid = it }
             delay(REFRESH_MS)
         }
     }
     LaunchedEffect(playing) {
         while (playing) {
             delay(FRAME_MS)
-            current = if (current >= last) 0 else current + 1
+            current = if (current >= end) 0 else current + 1
         }
     }
 
@@ -130,7 +145,7 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp))) {
             RadarMap(
                 lat, lon,
-                RadarState(dark, data?.host.orEmpty(), frames, current.coerceIn(0, last.coerceAtLeast(0)), radarOn, satelliteOn, if (owmDown) emptySet() else owmOn, recenter, zoomIn, zoomOut, north),
+                RadarState(dark, data?.host.orEmpty(), frames, current.coerceIn(0, last.coerceAtLeast(0)), radarOn, satelliteOn, if (owmDown) emptySet() else owmOn, recenter, zoomIn, zoomOut, north, grid, ahead?.index),
                 Modifier.matchParentSize(),
                 onBearing = { bearing = it },
             )
@@ -185,9 +200,11 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
             }
         }
         if (showLegend) LegendSheet { showLegend = false }
-        Timeline(frames, current, last, playing, live,
+        Timeline(frames, current, last, end, ahead?.value, playing, live,
+            dryAhead = future.isNotEmpty() && future.all { (i, _) -> grid!!.mm[i].all { rainColor(it * 4) == null } },
             onPlay = { playing = !playing },
             onLive = { playing = false; current = last },
+            onPrediction = { playing = false; current = if (current > last) last else last + 1 },
             onSeek = { playing = false; current = it },
         )
     }
@@ -309,30 +326,41 @@ private fun Levels(title: String, gradient: List<Long>, levels: List<LegendLevel
 }
 @Composable
 private fun Timeline(
-    frames: List<RadarFrame>, current: Int, last: Int, playing: Boolean, live: Boolean,
-    onPlay: () -> Unit, onLive: () -> Unit, onSeek: (Int) -> Unit,
+    frames: List<RadarFrame>, current: Int, last: Int, end: Int, aheadTime: Long?, playing: Boolean, live: Boolean, dryAhead: Boolean,
+    onPlay: () -> Unit, onLive: () -> Unit, onPrediction: () -> Unit, onSeek: (Int) -> Unit,
 ) {
     val p = LocalPalette.current
     val frame = frames.getOrNull(current)
+    val forecast = aheadTime != null
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.card).padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             FilledIconButton(
-                onClick = onPlay, enabled = frames.size > 1,
+                onClick = onPlay, enabled = end > 0,
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = p.fg.copy(alpha = 0.12f), contentColor = p.fg),
             ) {
-                Icon(if (playing) Lucide.Pause else Lucide.Play, if (playing) "Pausar" else "Reproducir las últimas 2 horas", Modifier.size(20.dp))
+                Icon(if (playing) Lucide.Pause else Lucide.Play, if (playing) "Pausar" else "Reproducir las últimas 2 horas y la predicción", Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(frame?.let { hhmm(it.time) } ?: "—", style = MaterialTheme.typography.titleMedium)
-                val minutesAgo = if (frame != null && frames.isNotEmpty()) (frames.last().time - frame.time) / 60 else 0
+                Text((aheadTime ?: frame?.time)?.let { hhmm(it) } ?: "—", style = MaterialTheme.typography.titleMedium)
+                val newest = frames.lastOrNull()?.time ?: 0L
+                val minutes = ((aheadTime ?: frame?.time ?: newest) - newest) / 60
                 Text(
-                    if (minutesAgo > 0) "hace $minutesAgo min" else "Último radar",
-                    style = MaterialTheme.typography.bodySmall, color = p.muted,
+                    when {
+                        forecast -> "en $minutes min (predicción)"
+                        minutes < 0 -> "hace ${-minutes} min"
+                        else -> "Último radar"
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = if (forecast) p.accent else p.muted,
                 )
             }
+            FilterChip(
+                selected = forecast, onClick = onPrediction, enabled = end > last, label = { Text("Predicción") },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFFFBBF24), selectedLabelColor = Color(0xFF0F172A)),
+            )
+            Spacer(Modifier.width(4.dp))
             TextButton(onClick = onLive) {
                 if (live) Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFEF4444)))
                 Spacer(Modifier.width(6.dp))
@@ -341,9 +369,16 @@ private fun Timeline(
         }
         Slider(
             value = current.toFloat(), onValueChange = { onSeek(it.toInt()) },
-            valueRange = 0f..last.coerceAtLeast(1).toFloat(), steps = (last - 1).coerceAtLeast(0),
-            enabled = frames.size > 1,
+            valueRange = 0f..end.coerceAtLeast(1).toFloat(), steps = (end - 1).coerceAtLeast(0),
+            enabled = end > 0,
             colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent),
         )
+        if (end > last) {
+            Text(
+                if (dryAhead) "Sin lluvia prevista en la zona las próximas horas."
+                else "Tras «Ahora», lluvia prevista por el modelo Open-Meteo, no por el radar: cuadros de ~15 km cada 15 min.",
+                style = MaterialTheme.typography.bodySmall, color = p.muted,
+            )
+        }
     }
 }

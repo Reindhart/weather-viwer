@@ -6,23 +6,54 @@
 	// (404 in production: vector tiles, i.e. streets and labels, stop rendering). `?url` makes Vite emit it.
 	import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 	maplibregl.setWorkerUrl(workerUrl);
-	import { LocateFixed, Lock, Minus, Pause, Play, Plus } from '@lucide/svelte';
+	import { LocateFixed, Minus, Pause, Play, Plus } from '@lucide/svelte';
 	import { fade } from 'svelte/transition';
 	import MapLegend from './MapLegend.svelte';
 	import { RAIN_LEVELS } from './legend';
 	import { API_BASE, api } from './api';
 
-	let {
-		lat,
-		lon,
-		theme,
-		minutely
-	}: {
-		lat: number;
-		lon: number;
-		theme: 'light' | 'dark';
-		minutely?: { time: string[]; precipitation: number[] };
-	} = $props();
+	let { lat, lon, theme }: { lat: number; lon: number; theme: 'light' | 'dark' } = $props();
+
+	// /api/rain-grid: model precipitation (mm per 15 min) on an n×n grid around the user, `mm[slot][point]`,
+	// points row by row from the south-west centre (lat0, lon0).
+	type Grid = {
+		n: number;
+		lat0: number;
+		lon0: number;
+		dlat: number;
+		dlon: number;
+		times: number[];
+		mm: number[][];
+	};
+	// Cells as squares carrying their rain rate (mm/h) per slot as m0, m1…
+	function gridCells(g: Grid) {
+		return {
+			type: 'FeatureCollection' as const,
+			features: [...Array(g.n * g.n).keys()].map((i) => {
+				const la = g.lat0 + Math.floor(i / g.n) * g.dlat;
+				const lo = g.lon0 + (i % g.n) * g.dlon;
+				const [s, n, w, e] = [la - g.dlat / 2, la + g.dlat / 2, lo - g.dlon / 2, lo + g.dlon / 2];
+				return {
+					type: 'Feature' as const,
+					properties: Object.fromEntries(g.mm.map((row, t) => [`m${t}`, row[i] * 4])),
+					geometry: {
+						type: 'Polygon' as const,
+						coordinates: [
+							[
+								[w, s],
+								[e, s],
+								[e, n],
+								[w, n],
+								[w, s]
+							]
+						]
+					}
+				};
+			})
+		};
+	}
+	// Same bands as the radar legend: 0.1, 0.5, 2.5, 10, 50, 100, 205 mm/h.
+	const RAIN_STOPS = [0.5, 2.5, 10, 50, 100, 205];
 
 	const STYLES = {
 		light: 'https://tiles.openfreemap.org/styles/liberty',
@@ -50,7 +81,7 @@
 	let frames = $state<{ time: number; path: string }[]>([]);
 	let host = '';
 	let current = $state(0);
-	let mode = $state<'live' | 'history' | 'forecast'>('live');
+	let grid = $state<Grid | null>(null);
 	let playing = $state(false);
 	let speed = $state<1 | 2>(1);
 	let range = $state<1 | 2>(2); // hours of history
@@ -65,9 +96,23 @@
 		pressure_new: false
 	});
 
+	// One timeline: radar frames (past, 10 min apart) up to `last`, then the model's 15-min slots after the
+	// newest radar frame, up to `end`.
 	const last = $derived(frames.length - 1);
+	const future = $derived(
+		grid
+			? grid.times
+					.map((time, slot) => ({ time, slot }))
+					.filter((f) => f.time > (frames.at(-1)?.time ?? 0))
+			: []
+	);
+	const end = $derived(last + future.length);
 	// 10-minute frames: 1 h = 7 frames (incl. now), 2 h = all 13.
 	const first = $derived(Math.max(0, frames.length - (range === 1 ? 7 : 13)));
+	const slot = $derived(current > last ? future[current - last - 1]?.slot : undefined);
+	const mode = $derived(
+		current > last ? 'forecast' : current === last && !playing ? 'live' : 'history'
+	);
 	const fmt = (ms: number) =>
 		new Date(ms).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
 
@@ -99,6 +144,18 @@
 			});
 			m.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 0.7 } });
 		}
+		// The model's prediction, under the radar: shown only on future slots of the timeline.
+		m.addSource('rain-grid', {
+			type: 'geojson',
+			data: grid ? gridCells(grid) : { type: 'FeatureCollection', features: [] }
+		});
+		m.addLayer({
+			id: 'rain-grid',
+			type: 'fill',
+			source: 'rain-grid',
+			layout: { visibility: 'none' },
+			paint: { 'fill-antialias': false, 'fill-opacity': 0 }
+		});
 		addRadar(m);
 	}
 
@@ -137,8 +194,10 @@
 			}
 		}
 		host = data.host;
+		// Live stays on the newest frame and a forecast view keeps its distance from it; history stays put.
+		const ahead = mode === 'history' ? null : frames.length ? Math.max(0, current - last) : 0;
 		frames = fresh;
-		if (mode !== 'history') current = fresh.length - 1;
+		if (ahead !== null) current = fresh.length - 1 + ahead;
 		if (styleLoaded()) addRadar(m);
 	}
 
@@ -171,6 +230,7 @@
 			addOverlays(m);
 		});
 		loadFrames(m, () => styleLoaded);
+		void loadGrid();
 		// One probe tells whether the OpenWeather key works, instead of a wall of tile errors.
 		fetch(api('/api/tiles/clouds_new/0/0/0.png')).then(
 			(r) => (owmDown = !r.ok),
@@ -184,7 +244,10 @@
 			atMaxZoom = z >= m.getMaxZoom() - 0.01;
 		});
 
-		const refresh = setInterval(() => loadFrames(m, () => styleLoaded), REFRESH_MS);
+		const refresh = setInterval(() => {
+			loadFrames(m, () => styleLoaded);
+			void loadGrid();
+		}, REFRESH_MS);
 		const clock = setInterval(() => (now = Date.now()), 30_000);
 		map = m;
 		return () => {
@@ -196,11 +259,27 @@
 		};
 	});
 
-	// History playback loop.
+	// Optional: without the grid the timeline simply ends at the newest radar frame.
+	async function loadGrid() {
+		try {
+			const r = await fetch(api(`/api/rain-grid?lat=${lat}&lon=${lon}`));
+			grid = r.ok ? ((await r.json()) as Grid) : null;
+		} catch {
+			grid = null;
+		}
+	}
+
+	// Playback loop: past radar, then the prediction, then back to the start.
 	$effect(() => {
 		if (!playing) return;
-		const t = setInterval(() => (current = current >= last ? first : current + 1), 700 / speed);
+		const t = setInterval(() => (current = current >= end ? first : current + 1), 700 / speed);
 		return () => clearInterval(t);
+	});
+
+	$effect(() => {
+		void styleReady;
+		const src = map?.getSource<maplibregl.GeoJSONSource>('rain-grid');
+		if (grid) void src?.setData(gridCells(grid));
 	});
 
 	let appliedTheme: string | undefined;
@@ -227,6 +306,21 @@
 			if (map!.getLayer(id))
 				map!.setPaintProperty(id, 'raster-opacity', active.radar && j === current ? 0.8 : 0);
 		});
+		if (map.getLayer('rain-grid')) {
+			const on = active.radar && slot !== undefined;
+			map.setLayoutProperty('rain-grid', 'visibility', on ? 'visible' : 'none');
+			if (on) {
+				const rate: maplibregl.ExpressionSpecification = ['get', `m${slot}`];
+				const color: maplibregl.ExpressionSpecification = [
+					'step',
+					rate,
+					RAIN_LEVELS[0].color,
+					...RAIN_STOPS.flatMap((s, k) => [s, RAIN_LEVELS[k + 1].color])
+				];
+				map.setPaintProperty('rain-grid', 'fill-color', color);
+				map.setPaintProperty('rain-grid', 'fill-opacity', ['case', ['>=', rate, 0.1], 0.55, 0]);
+			}
+		}
 	});
 
 	// Zoom the map opens at and recenter flies back to: close enough to see streets (radar tiles overzoom past 7).
@@ -254,31 +348,28 @@
 	}
 
 	function goLive() {
-		mode = 'live';
 		playing = false;
 		current = last;
 	}
+	// Plays the whole timeline from where it is (from the start once at the end); never switches views.
 	function togglePlay() {
-		mode = 'history';
 		playing = !playing;
-		if (playing && current >= last) current = first;
+		if (playing && current >= end) current = first;
+	}
+	function togglePrediction() {
+		playing = false;
+		current = mode === 'forecast' ? last : last + 1;
 	}
 
-	// Model precipitation at the user's point for the next 3 h (15-min slots), shown in forecast mode.
-	const bars = $derived(
-		(minutely?.time ?? []).slice(0, 12).map((t, i) => {
-			const mmh = minutely!.precipitation[i] * 4;
-			const level = mmh >= 50 ? 4 : mmh >= 10 ? 3 : mmh >= 2.5 ? 2 : mmh >= 0.5 ? 1 : 0;
-			return {
-				time: t.slice(11, 16),
-				mmh,
-				h: Math.min(100, (Math.log10(1 + mmh) / Math.log10(51)) * 100),
-				color: RAIN_LEVELS[level].color
-			};
-		})
-	);
 	const owmActive = $derived(OWM.filter((id) => active[id] && !owmDown));
-	const label = $derived(frames[current] ? fmt(frames[current].time * 1000) : '—');
+	const at = $derived(current > last ? future[current - last - 1]?.time : frames[current]?.time);
+	const label = $derived(at ? fmt(at * 1000) : '—');
+	// Where "now" (the newest radar frame) sits on the slider, and how far the prediction reaches.
+	const nowPct = $derived(end > first ? ((last - first) / (end - first)) * 100 : 100);
+	const dryAhead = $derived(future.every((f) => grid!.mm[f.slot].every((mm) => mm * 4 < 0.1)));
+	const aheadMin = $derived(
+		future.length ? Math.round((future.at(-1)!.time * 1000 - now) / 60_000) : 0
+	);
 	const chip = 'rounded-full px-2.5 py-1 text-xs transition';
 	const on = 'bg-amber-400 font-medium text-slate-900';
 	const off = 'bg-fg/10 hover:bg-fg/20';
@@ -423,79 +514,66 @@
 					></span>EN VIVO
 				</button>
 				<button
-					class="{chip} {mode === 'forecast' ? on : off}"
+					class="{chip} {mode === 'forecast'
+						? on
+						: off} disabled:cursor-not-allowed disabled:opacity-40"
 					aria-pressed={mode === 'forecast'}
-					onclick={() => {
-						mode = mode === 'forecast' ? 'live' : 'forecast';
-						playing = false;
-						current = last;
-					}}
+					disabled={!future.length}
+					title={future.length
+						? 'Lluvia prevista por el modelo Open-Meteo las próximas horas'
+						: 'Predicción no disponible por ahora'}
+					onclick={togglePrediction}
 				>
 					Predicción
 				</button>
 			</div>
 
-			<div class="flex items-end gap-2">
-				<div class="flex-3">
-					<p class="mb-1 text-center text-sm font-medium tabular-nums">
-						{mode === 'forecast' ? 'Pronóstico en tu ubicación' : label}
-					</p>
+			<div>
+				<p class="mb-1 text-center text-sm font-medium tabular-nums">
+					{label}{#if mode === 'forecast'}<span class="ml-1 font-normal text-fg/60">
+							(predicción)
+						</span>{/if}
+				</p>
+				<div class="relative">
 					<input
 						type="range"
 						min={first}
-						max={Math.max(last, 0)}
+						max={Math.max(end, 0)}
 						bind:value={current}
-						oninput={() => {
-							mode = current === last ? 'live' : 'history';
-							playing = false;
-						}}
+						oninput={() => (playing = false)}
 						class="w-full accent-amber-400"
-						aria-label="Fotograma del radar"
+						aria-label="Momento del radar"
+						aria-valuetext="{label}{mode === 'forecast' ? ', predicción' : ''}"
 					/>
-				</div>
-				<!-- System-clock marker between the past (radar) and the future (forecast). -->
-				<div class="flex flex-col items-center self-stretch" title="Hora actual del sistema">
-					<span class="text-[10px] font-semibold text-red-500">Ahora</span>
-					<span class="w-0.5 flex-1 rounded bg-red-500"></span>
-				</div>
-				<button
-					class="relative flex h-12 flex-[1.4] items-end gap-px overflow-hidden rounded-lg bg-fg/5 px-1 pb-1"
-					onclick={() => {
-						mode = 'forecast';
-						playing = false;
-						current = last;
-					}}
-					title="Predicción: el radar futuro es de pago en RainViewer; se muestra el modelo de Open-Meteo para tu ubicación"
-					aria-label="Ver predicción de las próximas 3 horas"
-				>
-					{#if mode === 'forecast'}
-						{#each bars as b (b.time)}
-							<span
-								class="flex-1 rounded-t-sm"
-								style:height="{Math.max(b.h, 4)}%"
-								style:background={b.mmh > 0 ? b.color : 'currentColor'}
-								style:opacity={b.mmh > 0 ? 1 : 0.15}
-								title="{b.time} · {b.mmh.toFixed(1)} mm/h"
-							></span>
-						{/each}
-					{:else}
-						<span class="absolute inset-0 grid place-items-center text-fg/40">
-							<Lock size={16} />
-						</span>
+					<!-- "Now": radar to its left, the model's prediction to its right. -->
+					{#if future.length}
+						<span
+							class="pointer-events-none absolute -top-1 -bottom-1 w-0.5 -translate-x-1/2 rounded bg-red-500"
+							style:left="{nowPct}%"
+							aria-hidden="true"
+						></span>
 					{/if}
-				</button>
-			</div>
-			<div class="flex justify-between text-[10px] text-fg/50 tabular-nums">
-				<span>−{range} h</span>
-				<span>{fmt(now)}</span>
-				<span>+3 h</span>
+				</div>
+				<div class="relative h-4 text-[10px] text-fg/50 tabular-nums">
+					<span class="absolute left-0">−{range} h</span>
+					{#if future.length}
+						<span
+							class="absolute -translate-x-1/2 font-semibold text-red-500"
+							style:left="{nowPct}%"
+						>
+							Ahora
+						</span>
+						<span class="absolute right-0">+{Math.round(aheadMin / 60)} h</span>
+					{:else}
+						<span class="absolute right-0">{fmt(now)}</span>
+					{/if}
+				</div>
 			</div>
 			{#if mode === 'forecast'}
 				<p class="text-[11px] text-fg/60">
-					{bars.some((b) => b.mmh > 0)
-						? 'Lluvia prevista en tu ubicación (modelo Open-Meteo, cada 15 min).'
-						: 'Sin lluvia prevista en tu ubicación las próximas 3 h.'}
-					El radar futuro es de pago en RainViewer.
+					{dryAhead
+						? 'Sin lluvia prevista en la zona las próximas horas.'
+						: 'Lluvia prevista por el modelo Open-Meteo, no por el radar: cuadros de ~15 km cada 15 min.'}
 				</p>
 			{/if}
 		</div>

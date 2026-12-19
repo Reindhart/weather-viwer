@@ -631,6 +631,7 @@ impl App {
                 rasters: self.rasters(false),
                 dark,
                 me: (self.coords.lat, self.coords.lon),
+                cells: vec![],
                 on: Msg::WidgetMap,
             })
             .width(Fill)
@@ -723,6 +724,11 @@ impl App {
                 n.start_end,
                 |v| { Msg::NotifyStartEnd(v) }
             ),
+            switch(
+                "Paraguas: lluvia probable en las próximas 12 h",
+                n.umbrella,
+                Msg::NotifyUmbrella
+            ),
             switch("Lluvia cerca de tu ubicación", n.radius, Msg::NotifyRadius),
         ]
         .spacing(10);
@@ -769,13 +775,16 @@ impl App {
                 .spacing(2),
             );
         }
-        col = col
-            .push(
+        // Test button only in `cargo run` builds (the ones that talk to the local backend).
+        if cfg!(debug_assertions) {
+            col = col.push(
                 button(text("Probar notificación").size(12).font(MEDIUM))
                     .padding([4, 12])
                     .style(pill(p, false))
                     .on_press(Msg::NotifyTest),
-            )
+            );
+        }
+        col = col
             .push(
                 text(if crate::tray::AVAILABLE {
                     "Al cerrar la ventana la app sigue en la bandeja del sistema y avisa aunque esté cerrada."

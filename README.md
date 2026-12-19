@@ -1,8 +1,23 @@
+# Licencia / License
+
+Este proyecto es de código disponible para uso no comercial (Source-Available) y está licenciado íntegramente bajo PolyForm Noncommercial 1.0.0 (ver LICENSE):
+- Permitido: Estudiar, modificar, compilar y ejecutar el backend y los clientes (Web, Móvil y Escritorio) exclusivamente para fines personales, educativos o sin fines de lucro.
+- No permitido: Vender el software, ofrecerlo como servicio comercial, monetizarlo mediante anuncios o suscripciones, ni publicar clones comerciales en tiendas de aplicaciones sin autorización expresa del autor.
+- Dependencias de terceros: Las librerías de código abierto incluidas en los ejecutables se detallan en THIRD_PARTY_NOTICES.md.
+
+## Fuentes de Datos Meteorológicos y Cartográficos
+
+- Open-Meteo (CC BY 4.0): Datos meteorológicos y de calidad del aire (pronósticos horarios, semanales y bloques de 15 minutos) bajo licencia Creative Commons Attribution 4.0 (requiere atribución visible en la interfaz de cada aplicación).
+- NOAA / NHC / NASA GIBS (Dominio Público): Imágenes satelitales (GOES-16/18) y capas GIS oficiales de trayectoria y radios de viento de ciclones tropicales.
+- RainViewer API: Mosaicos (tiles) de radar de precipitación sujetos a los términos de uso de su API.
+- OpenFreeMap / OpenMapTiles / OpenStreetMap (ODbL): Cartografía base vectorial abierta para los estilos del mapa (© OpenMapTiles, © colaboradores de OpenStreetMap).
+- OpenWeather (CC BY-SA 4.0): Capas opcionales del mapa (nubes, temperatura, viento y presión) vía el backend, sujetas a los términos de su plan gratuito.
+
 # Ecosistema Meteorológico y Radar de Nubes en Tiempo Real
 
 ## 1. Contexto y Visión del Proyecto
 
-Este proyecto consiste en una plataforma meteorológica multiplataforma diseñada bajo principios de **alto rendimiento nativo, bajo consumo de memoria y software 100% open source**. A diferencia de las aplicaciones convencionales basadas en motores web incrustados (Electron, Tauri, Capacitor o React Native), cada cliente utiliza herramientas que compilan a código nativo o renderizan directamente mediante aceleración por hardware (GPU).
+Este proyecto consiste en una plataforma meteorológica multiplataforma diseñada bajo principios de **alto rendimiento nativo, bajo consumo de memoria y dependencias open source**. A diferencia de las aplicaciones convencionales basadas en motores web incrustados (Electron, Tauri, Capacitor o React Native), cada cliente utiliza herramientas que compilan a código nativo o renderizan directamente mediante aceleración por hardware (GPU).
 
 ### Objetivos Principales
 * **Pronóstico Completo:** Visualización de condiciones actuales, pronóstico por hora, pronóstico semanal e índices de calidad del aire (PM2.5, PM10, ozono, etc.).
@@ -95,9 +110,10 @@ Aplicación móvil nativa con lógica y UI compartida mediante Compose Multiplat
   * `org.maplibre.gl:android-sdk`: SDK nativo de MapLibre para Android con renderizado OpenGL/Vulkan de mapas y capas meteorológicas.
 
 ### E. Fuentes de Datos Meteorológicos y Cartográficos (Open Source / Abiertos)
-* **Open-Meteo (Licencia AGPLv3):** API meteorológica abierta para pronósticos horarios, semanales y calidad del aire sin necesidad de claves propietarias para uso no comercial.
+* **Open-Meteo (datos CC BY 4.0):** API meteorológica abierta para pronósticos horarios, semanales y calidad del aire sin necesidad de claves propietarias para uso no comercial.
 * **RainViewer API / Datos Satelitales NOAA (GOES-16/18):** Proveedores de mosaicos (tiles) de radar de precipitación y nubosidad en tiempo real para superposición sobre MapLibre.
-* **OpenFreeMap / OpenStreetMap:** Cartografía base vectorial abierta para los estilos del mapa.
+* **OpenFreeMap / OpenMapTiles / OpenStreetMap:** Cartografía base vectorial abierta para los estilos del mapa.
+* **OpenWeather (CC BY-SA 4.0):** Capas opcionales de nubes, temperatura, viento y presión (requiere API key en el backend).
 
 ---
 
@@ -279,17 +295,3 @@ las reglas de repetición de notificaciones (`notify.rs`). Los iconos Meteocons 
 3. móvil     →  .\gradlew.bat :androidApp:installDebug
 4. escritorio →  cd desktop; cargo run
 ```
-
-## 6. Pendientes
-
-- **Dominio de la web en producción.** Cuando la web tenga dominio, agrégalo a `CORS_ORIGINS` en el backend
-  desplegado; sin eso el navegador rechaza las respuestas (las apps nativas no usan CORS).
-- **Escritorio fuera de Windows.** Ubicación automática, bandeja y el estilo de los widgets (acrílico, opacidad, barra de tareas) usan APIs de Windows (crates `windows` y `tray-icon`); en Linux y macOS queda el buscador, las notificaciones salen con `notify-send` / `osascript` y, al cerrar la ventana, la app termina. La compilación para esas plataformas no se ha probado.
-- **Unidades en web y escritorio.** El pingüino, los medidores, la gráfica de 24 h y los rangos de 5 días ya
-  están en las tres apps, pero solo Android permite cambiar unidades (°F, m/s, inHg…). 
-- **Notificaciones.** Las tres apps usan las del sistema con las mismas reglas (lluvia, clima extremo, ciclones
-  y salud). Android revisa cada 15 min con `JobScheduler` aunque la app esté cerrada; la web solo mientras haya
-  una pestaña abierta (no hay Web Push), y iOS no las envía.
-- **Lint de la web.** `pnpm lint` falla desde antes por la regla estricta de tipos sobre el JSON sin tipar de
-  Open-Meteo (`+page.svelte`, `RadarMap.svelte`); se arregla al definir DTOs propios en el backend.
-- **iOS fuera de alcance por ahora.** No hay dispositivo Apple; el código de `mobile/iosApp` y los `actual` de `iosMain` se mantienen como stubs mínimos.

@@ -90,10 +90,10 @@ val LocalScreenWidth = staticCompositionLocalOf { 360.dp }
 enum class ThemeMode(val label: String) { Auto("automático"), Light("claro"), Dark("oscuro") }
 
 data class NotifySettings(
-    val startEnd: Boolean = false, val radius: Boolean = false, val km: Int = 25, val extreme: Boolean = false, val storms: Boolean = false,
+    val startEnd: Boolean = false, val umbrella: Boolean = false, val radius: Boolean = false, val km: Int = 25, val extreme: Boolean = false, val storms: Boolean = false,
     val health: Set<String> = emptySet(), // HEALTH_IDS switched on
 ) {
-    val any get() = startEnd || radius || extreme || storms || health.isNotEmpty()
+    val any get() = startEnd || umbrella || radius || extreme || storms || health.isNotEmpty()
 }
 
 private const val REFRESH_MS = 10 * 60_000L
@@ -689,6 +689,7 @@ private fun SettingsSheet(st: Settings, onSettings: (Settings) -> Unit, onDismis
             Text("Notificaciones", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp).semantics { heading() })
             Section("Lluvia, nieve y granizo")
             ToggleRow("Hora de inicio y fin", "Aviso cuando vaya a empezar o terminar de llover en tu ubicación (próxima hora).", s.startEnd) { onChange(s.copy(startEnd = it)) }
+            ToggleRow("¿Llevo paraguas?", "Una vez al día, si es probable que llueva en tu zona en las próximas 12 h, con la hora estimada.", s.umbrella) { onChange(s.copy(umbrella = it)) }
             ToggleRow("Precipitación dentro del radio", "Aviso cuando llueva alrededor de tu ubicación.", s.radius) { onChange(s.copy(radius = it)) }
             if (s.radius) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -710,11 +711,21 @@ private fun SettingsSheet(st: Settings, onSettings: (Settings) -> Unit, onDismis
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Se revisa cada 15 min, también con la app cerrada.", style = MaterialTheme.typography.bodySmall, color = p.muted, modifier = Modifier.weight(1f))
-                TextButton(onClick = { requestNotifications { postNotification("test", "Así se verán los avisos del clima.") } }) { Text("Probar") }
+                // Test button only in debug builds (the ones that talk to the local backend).
+                if (isDebugBuild()) {
+                    TextButton(onClick = { requestNotifications { postNotification("test", "Así se verán los avisos del clima.") } }) { Text("Probar") }
+                }
             }
             Text(
                 "No son avisos oficiales; consulta siempre a Protección Civil y al Servicio Meteorológico Nacional.",
                 style = MaterialTheme.typography.bodySmall, color = p.muted, modifier = Modifier.padding(top = 4.dp),
+            )
+            // Open-Meteo's CC BY 4.0 asks for visible credit (web: page footer; the map shows its own).
+            Section("Fuentes de datos")
+            Text(
+                "Pronóstico y calidad del aire: Open-Meteo (CC BY 4.0). Radar: RainViewer. Satélite: NASA GIBS / NOAA GOES. " +
+                    "Capas: OpenWeather (CC BY-SA 4.0). Mapa: OpenFreeMap, © OpenMapTiles, © colaboradores de OpenStreetMap. Íconos: Lucide.",
+                style = MaterialTheme.typography.bodySmall, color = p.muted,
             )
         }
     }

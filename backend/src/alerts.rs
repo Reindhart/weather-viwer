@@ -292,6 +292,37 @@ pub fn health(forecast: &Value, aqi: Option<f64>, ids: &[String]) -> Vec<Alert> 
     out
 }
 
+/// "Take an umbrella": first of the next 12 hours with a ≥ 50 % chance of ≥ 0.2 mm, keyed per rain day so it
+/// goes out once (web: umbrellaAlert).
+pub fn umbrella(forecast: &Value) -> Option<Alert> {
+    let w = Window::new(forecast);
+    let p = col(w.hourly, "precipitation_probability");
+    let mm = col(w.hourly, "precipitation");
+    let i =
+        w.idx.iter().take(12).copied().find(|&i| {
+            p.get(i).is_some_and(|v| *v >= 50.0) && mm.get(i).is_some_and(|v| *v >= 0.2)
+        })?;
+    let at = &w.time[i];
+    let chance = p[i].round();
+    let body = if at.get(..13) == w.now.get(..13) {
+        format!("Lleva paraguas: es probable que llueva en tu zona en esta hora ({chance} %).")
+    } else {
+        let day = if at.get(..10) == w.now.get(..10) {
+            "hoy"
+        } else {
+            "mañana"
+        };
+        format!(
+            "Lleva paraguas: es probable que llueva en tu zona {day} hacia las {} ({chance} %).",
+            at.get(11..16).unwrap_or("")
+        )
+    };
+    Some(Alert {
+        key: format!("umbrella@{}", at.get(..10).unwrap_or("")),
+        body,
+    })
+}
+
 /// Rain starting or ending at the cell within the next hour (minutely_15 nowcast; web: rainAlert).
 pub fn rain(forecast: &Value) -> Option<Alert> {
     let m = &forecast["minutely_15"];
@@ -460,6 +491,41 @@ mod tests {
         );
         // Switched-off kinds stay quiet.
         assert!(health(&f, Some(156.0), &["dew".into()]).is_empty());
+    }
+
+    #[test]
+    fn umbrella_names_the_first_likely_hour() {
+        let mut f = forecast(48);
+        f["hourly"]["precipitation_probability"] = json!(vec![10; 48]);
+        assert_eq!(umbrella(&f), None);
+        // 40 % with rain, then 60 % with a trace, then 70 % with rain: the last one counts.
+        f["hourly"]["precipitation_probability"][14] = json!(40);
+        f["hourly"]["precipitation"][14] = json!(1.0);
+        f["hourly"]["precipitation_probability"][15] = json!(60);
+        f["hourly"]["precipitation"][15] = json!(0.1);
+        f["hourly"]["precipitation_probability"][17] = json!(70);
+        f["hourly"]["precipitation"][17] = json!(0.6);
+        assert_eq!(
+            umbrella(&f).unwrap(),
+            Alert {
+                key: "umbrella@2026-12-16".into(),
+                body:
+                    "Lleva paraguas: es probable que llueva en tu zona hoy hacia las 17:00 (70 %)."
+                        .into()
+            }
+        );
+        // Beyond the next 12 hours: not yet.
+        let mut g = forecast(48);
+        g["hourly"]["precipitation_probability"] = json!(vec![10; 48]);
+        g["hourly"]["precipitation_probability"][23] = json!(90);
+        g["hourly"]["precipitation"][23] = json!(3.0);
+        assert_eq!(umbrella(&g), None);
+        g["hourly"]["precipitation_probability"][10] = json!(55);
+        g["hourly"]["precipitation"][10] = json!(0.4);
+        assert_eq!(
+            umbrella(&g).unwrap().body,
+            "Lleva paraguas: es probable que llueva en tu zona en esta hora (55 %)."
+        );
     }
 
     #[test]

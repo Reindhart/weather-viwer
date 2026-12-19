@@ -3,7 +3,7 @@
 	import { ensurePermission, saveSettings, send, type NotifySettings } from './notify';
 	import { HEALTH_IDS, HEALTH_LABELS, type HealthId } from './weather.ts';
 
-	type Toggle = 'startEnd' | 'radius' | 'extreme' | 'storms';
+	type Toggle = 'startEnd' | 'umbrella' | 'radius' | 'extreme' | 'storms';
 	let {
 		settings = $bindable(),
 		realtime,
@@ -89,6 +89,11 @@
 			'Aviso cuando vaya a empezar o terminar de llover en tu ubicación (próxima hora).'
 		)}
 		{@render toggleRow(
+			'umbrella',
+			'¿Llevo paraguas?',
+			'Una vez al día, si es probable que llueva en tu zona en las próximas 12 h, con la hora estimada.'
+		)}
+		{@render toggleRow(
 			'radius',
 			'Precipitación dentro del radio',
 			'Aviso cuando llueva alrededor de tu ubicación.'
@@ -148,15 +153,18 @@
 
 	<div class="mt-3 flex items-center justify-between border-t border-fg/10 pt-3 text-xs text-fg/50">
 		<span>Se revisa cada 10 min mientras la app está abierta.</span>
-		<button
-			class="rounded-full bg-fg/10 px-3 py-1 text-fg hover:bg-fg/20"
-			onclick={async () =>
-				(await ensurePermission())
-					? send('Así se verán los avisos del clima.', { force: true })
-					: (denied = true)}
-		>
-			Probar
-		</button>
+		<!-- Test button only on the dev server (pnpm dev), never in the production build. -->
+		{#if import.meta.env.DEV}
+			<button
+				class="rounded-full bg-fg/10 px-3 py-1 text-fg hover:bg-fg/20"
+				onclick={async () =>
+					(await ensurePermission())
+						? send('Así se verán los avisos del clima.', { force: true })
+						: (denied = true)}
+			>
+				Probar
+			</button>
+		{/if}
 	</div>
 
 	<div

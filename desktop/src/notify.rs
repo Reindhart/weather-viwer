@@ -13,6 +13,7 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 #[serde(default)]
 pub struct Settings {
     pub start_end: bool,
+    pub umbrella: bool,
     pub radius: bool,
     pub km: u32, // 10, 25 or 50 (what /api/nearby accepts)
     pub extreme: bool,
@@ -25,6 +26,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             start_end: true,
+            umbrella: true, // once a day at most
             radius: false,
             km: 25,
             extreme: true,

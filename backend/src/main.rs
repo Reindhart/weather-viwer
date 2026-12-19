@@ -462,6 +462,97 @@ async fn nearby_json(state: &AppState, lat: f64, lon: f64, km: u32) -> Result<Ve
     Ok(body)
 }
 
+const GRID_N: usize = 7;
+const GRID_STEP: f64 = 0.15; // degrees of latitude between points, ~16 km
+const GRID_TTL: u64 = 900;
+
+/// The rain grid's layout around the ~25 km cell of (lat, lon): south-west centre, steps and points
+/// row by row from the south-west (longitude step widened by latitude so cells stay roughly square).
+fn grid_points(lat: f64, lon: f64) -> (f64, f64, f64, f64, Vec<(f64, f64)>) {
+    let (clat, clon) = ((lat * 4.0).round() / 4.0, (lon * 4.0).round() / 4.0);
+    let dlat = GRID_STEP;
+    let dlon = GRID_STEP / clat.to_radians().cos().max(0.3);
+    let half = (GRID_N / 2) as f64;
+    let (lat0, lon0) = (clat - half * dlat, clon - half * dlon);
+    let round = |x: f64| (x * 1000.0).round() / 1000.0;
+    let points = (0..GRID_N * GRID_N)
+        .map(|i| {
+            let (r, c) = ((i / GRID_N) as f64, (i % GRID_N) as f64);
+            let lon = (lon0 + c * dlon + 540.0).rem_euclid(360.0) - 180.0;
+            (round((lat0 + r * dlat).clamp(-89.9, 89.9)), round(lon))
+        })
+        .collect();
+    (lat0, lon0, dlat, dlon, points)
+}
+
+// Open-Meteo's multi-location answer → times (unix s) and mm per 15 min, `mm[time][point]`.
+fn grid_mm(res: &Value) -> (Vec<i64>, Vec<Vec<f64>>) {
+    let list = res.as_array().map_or(&[][..], |a| a.as_slice());
+    let times: Vec<i64> = list
+        .first()
+        .and_then(|r| r["minutely_15"]["time"].as_array())
+        .map_or(vec![], |a| a.iter().filter_map(Value::as_i64).collect());
+    let mm = (0..times.len())
+        .map(|t| {
+            list.iter()
+                .map(|r| {
+                    let v = r["minutely_15"]["precipitation"][t].as_f64().unwrap_or(0.0);
+                    (v * 100.0).round() / 100.0
+                })
+                .collect()
+        })
+        .collect();
+    (times, mm)
+}
+
+// Model precipitation (Open-Meteo, 15-min slots) on a grid around the user for the next 3 h: the radar's
+// "prediction", since RainViewer's future frames are paid. Cached per ~25 km cell, so neighbours share it.
+// shortcut: each refresh costs GRID_N² (49) Open-Meteo calls per cell, so many users spread over many cells
+// would eat the free 10 000 calls/day; coarsen the grid or self-host Open-Meteo past that.
+async fn rain_grid(
+    State(state): State<AppState>,
+    Query(Coords { lat, lon }): Query<Coords>,
+) -> Result<impl IntoResponse, ApiError> {
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+        return Err((StatusCode::BAD_REQUEST, "lat/lon fuera de rango".into()));
+    }
+    let (lat0, lon0, dlat, dlon, points) = grid_points(lat, lon);
+    let key = format!("grid:{lat0:.3}:{lon0:.3}");
+    if let Some(hit) = cache_get(&state, &key).await {
+        return Ok(([(header::CONTENT_TYPE, "application/json")], hit));
+    }
+    let join = |f: fn(&(f64, f64)) -> f64| {
+        points
+            .iter()
+            .map(|p| f(p).to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let q = [
+        ("latitude", join(|p| p.0)),
+        ("longitude", join(|p| p.1)),
+        ("minutely_15", "precipitation".to_string()),
+        ("forecast_minutely_15", "13".to_string()),
+        ("timeformat", "unixtime".to_string()),
+    ];
+    let res = fetch_json(&state.http, FORECAST_URL, &q)
+        .await
+        .map_err(|e| {
+            tracing::warn!("open-meteo rain grid: {e}");
+            (
+                StatusCode::BAD_GATEWAY,
+                "predicción no disponible".to_string(),
+            )
+        })?;
+    let (times, mm) = grid_mm(&res);
+    let body = serde_json::to_vec(&json!({
+        "n": GRID_N, "lat0": lat0, "lon0": lon0, "dlat": dlat, "dlon": dlon, "times": times, "mm": mm
+    }))
+    .unwrap();
+    cache_set(&state, &key, &body, GRID_TTL).await;
+    Ok(([(header::CONTENT_TYPE, "application/json")], body))
+}
+
 // Great-circle distance in km (spherical Earth).
 fn distance_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
@@ -804,6 +895,7 @@ async fn main() {
         .route("/api/weather", get(weather))
         .route("/api/tiles/{layer}/{z}/{x}/{y}", get(owm_tile))
         .route("/api/nearby", get(nearby))
+        .route("/api/rain-grid", get(rain_grid))
         .route("/api/astro", get(astro))
         .route("/api/storms", get(storms))
         .route("/api/places", get(places))
@@ -871,6 +963,25 @@ mod tests {
         assert_eq!(destination(20.0, -103.0, 0.0, 111.2), (21.0, -103.0));
         let (lat, lon) = destination(20.0, -103.0, 90.0, 50.0);
         assert!((lat - 20.0).abs() < 0.01 && lon > -103.0);
+    }
+
+    #[test]
+    fn rain_grid_is_centred_on_the_cell_and_parses_by_point() {
+        let (lat0, lon0, dlat, _, pts) = grid_points(20.76, -103.39);
+        assert_eq!(pts.len(), GRID_N * GRID_N);
+        // Centre point is the user's 0.25° cell; first point is the south-west corner.
+        assert_eq!(pts[GRID_N * GRID_N / 2], (20.75, -103.5));
+        assert_eq!(pts[0].0, ((lat0 * 1000.0).round() / 1000.0));
+        assert!((pts[GRID_N].0 - pts[0].0 - dlat).abs() < 1e-9);
+        assert!(lon0 < -103.5);
+        let res = json!([
+            { "minutely_15": { "time": [100, 1000], "precipitation": [0.0, 0.25] } },
+            { "minutely_15": { "time": [100, 1000], "precipitation": [1.234, null] } }
+        ]);
+        assert_eq!(
+            grid_mm(&res),
+            (vec![100, 1000], vec![vec![0.0, 1.23], vec![0.25, 0.0]])
+        );
     }
 
     #[test]

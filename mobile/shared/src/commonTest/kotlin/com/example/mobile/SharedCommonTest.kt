@@ -85,6 +85,19 @@ class SharedCommonTest {
     }
 
     @Test
+    fun parsesTheRainGridAndColoursItLikeTheLegend() {
+        val g = parseRainGrid(
+            """{"n":2,"lat0":20.3,"lon0":-103.97,"dlat":0.15,"dlon":0.16,"times":[1797715800,1797716700],"mm":[[0.0,0.2,0.0,0.0],[0.7,null,0.0,3.0]]}""",
+        )
+        assertEquals(listOf(1797715800L, 1797716700L), g.times)
+        assertEquals(listOf(0.7, 0.0, 0.0, 3.0), g.mm[1])
+        assertEquals(null, rainColor(0.05))
+        assertEquals(0xFFCEC087, rainColor(0.4)) // drizzle
+        assertEquals(0xFF005588, rainColor(2.8)) // moderate
+        assertEquals(0xFFFF77FF, rainColor(300.0))
+    }
+
+    @Test
     fun parsesBackendWeatherWithNullsAndMissingOptionals() {
         val json = kotlinx.serialization.json.Json.parseToJsonElement(
             """{"place":null,"air_quality":null,"forecast":{"timezone":"America/Mexico_City",

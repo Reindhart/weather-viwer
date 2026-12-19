@@ -46,6 +46,7 @@
 		sky,
 		stormAlert,
 		themeAt,
+		umbrellaAlert,
 		type Hourly,
 		type Storm,
 		uvIcon,
@@ -130,6 +131,10 @@
 		if (notify.startEnd) {
 			const msg = rainAlert(rain);
 			if (msg) send(msg);
+		}
+		if (notify.umbrella) {
+			const u = umbrellaAlert(f.hourly, start, cur.time);
+			if (u) send(u.text, { key: u.key, ttl: 86_400_000 });
 		}
 		if (notify.radius) {
 			const res = await fetch(api(`/api/nearby?lat=${place.lat}&lon=${place.lon}&km=${notify.km}`));
@@ -393,7 +398,7 @@
 					aria-label="Notificaciones"
 				>
 					<Bell size={18} />
-					{#if notify.startEnd || notify.radius || notify.extreme || notify.storms || Object.values(notify.health).some(Boolean)}<span
+					{#if notify.startEnd || notify.umbrella || notify.radius || notify.extreme || notify.storms || Object.values(notify.health).some(Boolean)}<span
 							class="absolute top-1.5 right-1.5 size-2 rounded-full bg-sky-500"
 						></span>{/if}
 				</button>
@@ -683,19 +688,15 @@
 				: 'hidden'}"
 			aria-label="Radar de precipitación"
 		>
-			{#key place}<RadarMap
-					lat={place.lat}
-					lon={place.lon}
-					{theme}
-					minutely={f?.minutely_15}
-				/>{/key}
+			{#key place}<RadarMap lat={place.lat} lon={place.lon} {theme} />{/key}
 		</aside>
 	</main>
 
 	<footer class="px-4 pb-6 text-center text-xs text-fg/50">
 		Datos: <a class="underline" href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0) · Radar:
 		<a class="underline" href="https://www.rainviewer.com/">RainViewer</a> · Satélite: NASA GIBS / NOAA
-		GOES · Capas: OpenWeather · Mapa: OpenFreeMap / © OpenStreetMap · Iconos: Meteocons, Lucide
+		GOES · Capas: OpenWeather (CC BY-SA 4.0) · Mapa: OpenFreeMap · © OpenMapTiles · © colaboradores de
+		OpenStreetMap · Iconos: Meteocons, Lucide
 	</footer>
 </div>
 

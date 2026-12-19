@@ -297,6 +297,49 @@ pub fn parse_rainviewer(v: &Value) -> Vec<RadarFrame> {
     })
 }
 
+/// /api/rain-grid: the model's precipitation (mm per 15 min) on an n×n grid around the user, `mm[slot][point]`,
+/// points row by row from the south-west centre (lat0, lon0). The radar's "prediction": RainViewer's is paid.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RainGrid {
+    pub n: usize,
+    pub lat0: f64,
+    pub lon0: f64,
+    pub dlat: f64,
+    pub dlon: f64,
+    pub times: Vec<i64>,
+    pub mm: Vec<Vec<f64>>,
+}
+
+pub fn parse_rain_grid(v: &Value) -> Option<RainGrid> {
+    let num = |k: &str| v[k].as_f64();
+    Some(RainGrid {
+        n: v["n"].as_u64()? as usize,
+        lat0: num("lat0")?,
+        lon0: num("lon0")?,
+        dlat: num("dlat")?,
+        dlon: num("dlon")?,
+        times: v["times"]
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_i64)
+            .collect(),
+        mm: v["mm"]
+            .as_array()?
+            .iter()
+            .map(|row| {
+                row.as_array().map_or(vec![], |r| {
+                    r.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect()
+                })
+            })
+            .collect(),
+    })
+}
+
+pub async fn fetch_rain_grid(c: Coords) -> Result<RainGrid, String> {
+    let v = get_json(&format!("/api/rain-grid?lat={}&lon={}", c.lat, c.lon)).await?;
+    parse_rain_grid(&v).ok_or_else(|| "rain grid: unexpected shape".into())
+}
+
 pub async fn fetch_radar_frames() -> Result<Vec<RadarFrame>, String> {
     let bytes = get_bytes(RAINVIEWER_URL.into()).await?;
     Ok(parse_rainviewer(
@@ -308,6 +351,22 @@ pub async fn fetch_radar_frames() -> Result<Vec<RadarFrame>, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn parses_the_rain_grid_and_colours_it_like_the_legend() {
+        let g = parse_rain_grid(
+            &json!({"n":2,"lat0":20.3,"lon0":-103.97,"dlat":0.15,"dlon":0.16,
+            "times":[1797715800,1797716700],"mm":[[0.0,0.2,0.0,0.0],[0.7,null,0.0,3.0]]}),
+        )
+        .unwrap();
+        assert_eq!(g.times, [1797715800, 1797716700]);
+        assert_eq!(g.mm[1], [0.7, 0.0, 0.0, 3.0]);
+        assert_eq!(crate::legend::rain_color(0.05), None);
+        assert_eq!(crate::legend::rain_color(0.4), Some(0xFFCEC087)); // drizzle
+        assert_eq!(crate::legend::rain_color(2.8), Some(0xFF005588)); // moderate
+        assert_eq!(crate::legend::rain_color(300.0), Some(0xFFFF77FF));
+        assert!(parse_rain_grid(&json!({"n":2})).is_none());
+    }
 
     #[test]
     fn places_frames_and_query_encoding() {

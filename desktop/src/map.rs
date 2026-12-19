@@ -339,6 +339,8 @@ pub struct MapCanvas<'a, M> {
     pub rasters: Vec<Raster>,
     pub dark: bool,
     pub me: (f64, f64),
+    /// Forecast squares over the radar: south, north, west, east and colour (the model's rain grid).
+    pub cells: Vec<(f64, f64, f64, f64, Color)>,
     pub on: fn(MapMsg) -> M,
 }
 
@@ -484,6 +486,14 @@ impl<M> canvas::Program<M> for MapCanvas<'_, M> {
                 }
             }
         }
+        for &(s, n, w, e, c) in &self.cells {
+            let (nw, se) = (self.view.project(n, w), self.view.project(s, e));
+            overlay.fill_rectangle(
+                nw,
+                Size::new(se.x - nw.x, se.y - nw.y),
+                Color { a: 0.55, ..c },
+            );
+        }
         let tiles: Vec<_> = self
             .tiles
             .visible(&self.view)
@@ -495,7 +505,8 @@ impl<M> canvas::Program<M> for MapCanvas<'_, M> {
         overlay.fill(&Path::circle(me, 9.0), Color::WHITE);
         overlay.fill(&Path::circle(me, 6.0), hex(0x0EA5E9));
         overlay.fill_text(Text {
-            content: "© OpenFreeMap © OpenStreetMap · RainViewer · NASA GIBS · OpenWeather".into(),
+            content: "© OpenFreeMap © OpenMapTiles © colaboradores de OpenStreetMap · RainViewer · NASA GIBS · OpenWeather"
+                .into(),
             position: Point::new(bounds.width - 8.0, bounds.height - 6.0),
             color: Color { a: 0.75, ..s.label },
             size: 10.0.into(),
@@ -583,13 +594,19 @@ fn draw_base(frame: &mut Frame, t: &Tile, r: Rectangle, s: &Style, zoom: f64) {
             .flat_map(|f| f.parts.iter().cloned())
             .collect();
         let mut stroke = Stroke::default().with_color(s.border).with_width(width);
-        if dash {
-            stroke.line_dash = LineDash {
-                segments: &[4.0, 3.0],
-                offset: 0,
-            };
+        if !dash {
+            frame.stroke(&path(&lines, r, false), stroke);
+            continue;
         }
-        frame.stroke(&path(&lines, r, false), stroke);
+        stroke.line_dash = LineDash {
+            segments: &[4.0, 3.0],
+            offset: 0,
+        };
+        // One stroke per line: iced dashes a path as one long walk, so a dash still "on" at the end of a
+        // subpath is joined to the next one with a straight line across the tile (the stray borders).
+        for line in &lines {
+            frame.stroke(&path(std::slice::from_ref(line), r, false), stroke);
+        }
     }
 
     // Road classes by importance; minor streets only once zoomed in.
