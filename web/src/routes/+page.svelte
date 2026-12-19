@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import {
 		Bell,
 		ChevronDown,
@@ -20,7 +20,17 @@
 	import Penguin from '#lib/Penguin.svelte';
 	import SunMoon from '#lib/SunMoon.svelte';
 	import NotificationsDialog from '#lib/NotificationsDialog.svelte';
-	import { loadSettings, send } from '#lib/notify.ts';
+	import {
+		ensurePermission,
+		loadConsent,
+		loadSettings,
+		pushKinds,
+		saveConsent,
+		send,
+		stopPush,
+		syncPushSoon
+	} from '#lib/notify.ts';
+	import PrivacyDrawer from '#lib/PrivacyDrawer.svelte';
 	import { api } from '#lib/api.ts';
 	import {
 		ALERT_ICONS,
@@ -63,6 +73,41 @@
 	let notify = $state(loadSettings());
 	let storms = $state<Storm[]>([]);
 	let notifications: NotificationsDialog;
+	// Keeps this browser's Web Push registration in step with the switches and a ~25 km cell (the exact
+	// position never goes to it). Runs on every visit too, which tells the backend the browser is alive.
+	const pushKey = $derived(
+		JSON.stringify([
+			pushKinds(notify),
+			Math.round(place.lat * 4) / 4,
+			Math.round(place.lon * 4) / 4,
+			notify.km
+		])
+	);
+	// Real-time (Web Push) notifications only with the privacy notice accepted; asked until answered.
+	let consent = $state(loadConsent());
+	let askConsent = $state(loadConsent() === null);
+	let drawer: PrivacyDrawer;
+	$effect(() => {
+		const [kinds, lat, lon, km] = JSON.parse(pushKey) as [string[], number, number, number];
+		if (consent?.accepted) syncPushSoon(kinds, lat, lon, km);
+	});
+
+	async function decideRealtime(accepted: boolean): Promise<string | void> {
+		if (accepted && !(await ensurePermission()))
+			return 'El navegador bloqueó las notificaciones. Actívalas en los permisos del sitio y vuelve a intentarlo.';
+		consent = saveConsent(accepted);
+		if (!accepted) void stopPush();
+	}
+	async function setRealtime(on: boolean) {
+		if (!on) {
+			consent = saveConsent(false);
+			void stopPush();
+			return;
+		}
+		askConsent = true;
+		await tick();
+		drawer.focus();
+	}
 
 	async function load(p: typeof DEFAULT) {
 		place = p;
@@ -654,4 +699,10 @@
 	</footer>
 </div>
 
-<NotificationsDialog bind:this={notifications} bind:settings={notify} />
+<NotificationsDialog
+	bind:this={notifications}
+	bind:settings={notify}
+	realtime={!!consent?.accepted}
+	onRealtime={(on) => void setRealtime(on)}
+/>
+<PrivacyDrawer bind:this={drawer} bind:open={askConsent} onDecide={decideRealtime} />

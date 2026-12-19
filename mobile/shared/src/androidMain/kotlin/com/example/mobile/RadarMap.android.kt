@@ -3,7 +3,9 @@ package com.example.mobile
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -33,9 +35,10 @@ import org.maplibre.android.style.sources.TileSet
 import org.maplibre.geojson.Point
 
 @Composable
-actual fun RadarMap(lat: Double, lon: Double, state: RadarState, modifier: Modifier) {
+actual fun RadarMap(lat: Double, lon: Double, state: RadarState, modifier: Modifier, onBearing: (Double) -> Unit) {
     val context = LocalContext.current
-    val controller = remember { RadarController(context, lat, lon) }
+    val bearingTo by rememberUpdatedState(onBearing)
+    val controller = remember { RadarController(context, lat, lon) { bearingTo(it) } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // MapView needs the host's lifecycle forwarded by hand.
     DisposableEffect(lifecycle) {
@@ -59,13 +62,21 @@ actual fun RadarMap(lat: Double, lon: Double, state: RadarState, modifier: Modif
     AndroidView(factory = { controller.view }, modifier = modifier, update = { controller.render(state) })
 }
 
-private class RadarController(context: Context, private val lat: Double, private val lon: Double) {
+private class RadarController(
+    context: Context,
+    private val lat: Double,
+    private val lon: Double,
+    private val onBearing: (Double) -> Unit,
+) {
     val view: MapView
     private var map: MapLibreMap? = null
     private var style: Style? = null
     private var styleUrl = ""
     private var latest: RadarState? = null
     private var recentered = 0
+    private var zoomedIn = 0
+    private var zoomedOut = 0
+    private var northed = 0
 
     init {
         MapLibre.getInstance(context)
@@ -73,8 +84,12 @@ private class RadarController(context: Context, private val lat: Double, private
         view = MapView(context).apply { onCreate(null) }
         view.getMapAsync { m ->
             m.cameraPosition = CameraPosition.Builder().target(LatLng(lat, lon)).zoom(5.5).build()
-            m.uiSettings.isRotateGesturesEnabled = false
+            // Two-finger rotation is on; the compass that turns it back is drawn in Compose (RadarScreen),
+            // so MapLibre's own (which hides the instant north is reached) is off.
+            m.uiSettings.isCompassEnabled = false
             m.uiSettings.isTiltGesturesEnabled = false
+            m.addOnCameraMoveListener { onBearing(m.cameraPosition.bearing) }
+            m.addOnCameraIdleListener { onBearing(m.cameraPosition.bearing) }
             map = m
             latest?.let(::render)
         }
@@ -87,6 +102,18 @@ private class RadarController(context: Context, private val lat: Double, private
             recentered = s.recenter
             // Close enough for streets; radar tiles overzoom past 7.
             m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), 9.0), 900)
+        }
+        if (s.zoomIn != zoomedIn) {
+            zoomedIn = s.zoomIn
+            m.animateCamera(CameraUpdateFactory.zoomIn(), 250)
+        }
+        if (s.zoomOut != zoomedOut) {
+            zoomedOut = s.zoomOut
+            m.animateCamera(CameraUpdateFactory.zoomOut(), 250)
+        }
+        if (s.north != northed) {
+            northed = s.north
+            m.animateCamera(CameraUpdateFactory.bearingTo(0.0), 500)
         }
         val url = if (s.dark) STYLE_DARK else STYLE_LIGHT
         if (url != styleUrl) {

@@ -46,6 +46,10 @@ data class RadarState(
     val satellite: Boolean,
     val owm: Set<String> = emptySet(), // visible OpenWeather layers (via the backend tile proxy)
     val recenter: Int = 0, // bumped by the "my location" button; each change flies back to the user
+    // Same idea for the zoom buttons and the compass: each bump is one step / one turn back to north.
+    val zoomIn: Int = 0,
+    val zoomOut: Int = 0,
+    val north: Int = 0,
 )
 
 // RainViewer "Universal Blue" from 10 to 65 dBZ (web/src/lib/legend.ts RAIN_GRADIENT).

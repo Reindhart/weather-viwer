@@ -107,14 +107,19 @@ Aplicación móvil nativa con lógica y UI compartida mediante Compose Multiplat
 ```env
 APP_ENV=development
 
-DEV_DATABASE_URL=
+# Postgres en Neon: en desarrollo, una rama de prueba (puede ser temporal).
+DEV_POSTGRES_URL=
 DEV_REDIS_URL=
 
-PROD_DATABASE_URL=postgres://user:pass@ep-xyz.us-east-2.aws.neon.tech/neondb?sslmode=require
+PROD_POSTGRES_URL=postgres://user:pass@ep-xyz.us-east-2.aws.neon.tech/neondb?sslmode=require
 PROD_REDIS_URL=rediss://default:tu_token@us1-xyz.upstash.io:6379
 
 # Opcional: capas de nubes, temperatura, viento y presión del mapa (OpenWeather, plan gratuito).
 OPENWEATHER_API_KEY=
+
+# Web Push (avisos con el navegador cerrado). Un par P-256 para dev y prod; la privada nunca sale del backend.
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
 
 # Orígenes de la web que pueden llamar a la API desde el navegador, separados por coma. Vacío en desarrollo
 # (Vite hace proxy); en producción, el dominio de la web, p. ej. https://clima.tudominio.com
@@ -125,6 +130,9 @@ PORT=8080
 ```
 Redis y la API key son opcionales: sin Redis el backend funciona sin caché y sin la key esas capas del mapa
 se ocultan. `backend/.env` nunca se sube al repo.
+
+**Migraciones.** Viven en `backend/migrations/` (archivos numerados, idempotentes). `cargo run -- migrate`
+las aplica a `DEV_POSTGRES_URL`; para producción, con `APP_ENV=production`, hace falta `cargo run -- migrate --yes`. sqlx guarda cuáles ya corrieron, así que repetirlo no hace nada.
 
 **Caché.** Hay dos niveles: memoria del proceso (tope de 48 MB) y Redis. Lo que se lee de Redis se queda 60 s en
 memoria, así que las peticiones repetidas no gastan el ancho de banda de Upstash (plan gratuito: 250 MB y

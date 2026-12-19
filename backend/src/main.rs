@@ -5,6 +5,9 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
+
+mod alerts;
+mod push;
 use redis::{AsyncCommands, aio::ConnectionManager};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,6 +39,8 @@ struct AppState {
     redis: Option<ConnectionManager>,
     mem: Arc<Mutex<MemCache>>,
     owm_key: Option<String>,
+    db: Option<sqlx::PgPool>,
+    vapid_public: Option<String>,
 }
 
 // In-process cache in front of Redis: hot keys stop costing Redis bandwidth (Upstash free tier: 10 GB/month).
@@ -402,10 +407,16 @@ async fn nearby(
             "parámetros inválidos (km: 10, 25 o 50)".into(),
         ));
     }
+    let body = nearby_json(&state, lat, lon, km).await?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], body))
+}
+
+// The ring's JSON for (lat, lon) and `km`, from cache when fresh (also used by the push sender).
+async fn nearby_json(state: &AppState, lat: f64, lon: f64, km: u32) -> Result<Vec<u8>, ApiError> {
     let (lat, lon) = ((lat * 100.0).round() / 100.0, (lon * 100.0).round() / 100.0);
     let key = format!("nearby:{lat}:{lon}:{km}");
-    if let Some(hit) = cache_get(&state, &key).await {
-        return Ok(([(header::CONTENT_TYPE, "application/json")], hit));
+    if let Some(hit) = cache_get(state, &key).await {
+        return Ok(hit);
     }
     let bearings: Vec<f64> = (0..8).map(|i| i as f64 * 45.0).collect();
     let points: Vec<(f64, f64)> = bearings
@@ -447,8 +458,8 @@ async fn nearby(
         "points": bearings.iter().zip(mm).map(|(b, mm)| json!({ "bearing": b, "mm": mm })).collect::<Vec<_>>()
     }))
     .unwrap();
-    cache_set(&state, &key, &body, WEATHER_TTL).await;
-    Ok(([(header::CONTENT_TYPE, "application/json")], body))
+    cache_set(state, &key, &body, WEATHER_TTL).await;
+    Ok(body)
 }
 
 // Great-circle distance in km (spherical Earth).
@@ -473,9 +484,16 @@ async fn storms(
     if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
         return Err((StatusCode::BAD_REQUEST, "lat/lon fuera de rango".into()));
     }
-    // One global list shared by every user; only the distance filter is per request.
+    let list = storm_list(&state).await?;
+    Ok(Json(
+        json!({ "radius_km": STORM_RADIUS_KM, "storms": near_storms(&list, lat, lon) }),
+    ))
+}
+
+// GDACS's current cyclone list: one global list shared by every user, cached (also used by the push sender).
+async fn storm_list(state: &AppState) -> Result<Value, ApiError> {
     let key = "storms:gdacs";
-    let list: Value = match cache_get(&state, key)
+    let list: Value = match cache_get(state, key)
         .await
         .and_then(|b| serde_json::from_slice(&b).ok())
     {
@@ -489,7 +507,7 @@ async fn storms(
             };
             // GDACS hangs or drops connections now and then: after a failure it rests a few minutes,
             // or every request would wait out the client timeout and log the same warning again.
-            if cache_get(&state, "storms:down").await.is_some() {
+            if cache_get(state, "storms:down").await.is_some() {
                 return Err(down());
             }
             let res = match fetch_json(&state.http, GDACS_TC_URL, &[]).await {
@@ -501,17 +519,15 @@ async fn storms(
                         "gdacs: {e}{cause}; se reintenta en {} min",
                         STORMS_DOWN_TTL / 60
                     );
-                    cache_put(&state, "storms:down", b"1", STORMS_DOWN_TTL, false).await;
+                    cache_put(state, "storms:down", b"1", STORMS_DOWN_TTL, false).await;
                     return Err(down());
                 }
             };
-            cache_set(&state, key, &serde_json::to_vec(&res).unwrap(), STORMS_TTL).await;
+            cache_set(state, key, &serde_json::to_vec(&res).unwrap(), STORMS_TTL).await;
             res
         }
     };
-    Ok(Json(
-        json!({ "radius_km": STORM_RADIUS_KM, "storms": near_storms(&list, lat, lon) }),
-    ))
+    Ok(list)
 }
 
 // Current GDACS cyclones within STORM_RADIUS_KM of (lat, lon), nearest first.
@@ -641,6 +657,30 @@ async fn connect_redis(url: &str) -> Option<ConnectionManager> {
     Some(con)
 }
 
+/// `cargo run -- migrate`: applies `migrations/` to `{prefix}_POSTGRES_URL` and exits (sqlx records what ran,
+/// so it's safe to repeat). Production also needs `--yes`, so a stray APP_ENV can't migrate it by accident.
+async fn migrate(prefix: &str) {
+    if prefix == "PROD" && std::env::args().nth(2).as_deref() != Some("--yes") {
+        panic!("APP_ENV=production: para migrar producción usa `cargo run -- migrate --yes`");
+    }
+    let var = format!("{prefix}_POSTGRES_URL");
+    let url = std::env::var(&var).unwrap_or_else(|_| panic!("{var} no definida"));
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(url.trim())
+        .await
+        .unwrap_or_else(|e| panic!("no se pudo conectar a {var}: {e}"));
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations"));
+    let migrator = sqlx::migrate::Migrator::new(dir)
+        .await
+        .unwrap_or_else(|e| panic!("no se pudieron leer las migraciones: {e}"));
+    migrator
+        .run(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("migración fallida: {e}"));
+    tracing::info!("migraciones al día en {var}");
+}
+
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
@@ -651,6 +691,48 @@ async fn main() {
     } else {
         "DEV"
     };
+    if std::env::args().nth(1).as_deref() == Some("migrate") {
+        return migrate(prefix).await;
+    }
+    let http = reqwest::Client::builder()
+        // Nominatim's usage policy requires an identifying User-Agent.
+        .user_agent("weather-viewer/0.1")
+        // A hung provider (GDACS can take >100 s) must not hold a request open forever.
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let vapid = std::env::var("VAPID_PRIVATE_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .and_then(|k| {
+            push::vapid_key(&k)
+                .inspect_err(|e| tracing::error!("VAPID_PRIVATE_KEY inválida: {e}"))
+                .ok()
+        });
+    // Subject of the VAPID token: how a push service reaches whoever sends. Safari requires a mailto: or https URL.
+    let contact = std::env::var("VAPID_SUBJECT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            cors_origins(&std::env::var("CORS_ORIGINS").unwrap_or_default())
+                .first()
+                .and_then(|o| o.to_str().ok().map(str::to_string))
+        })
+        .unwrap_or_else(|| "https://localhost".into());
+    if std::env::args().nth(1).as_deref() == Some("push-test") {
+        if prefix == "PROD" {
+            panic!("push-test solo corre en desarrollo");
+        }
+        let url = std::env::var("DEV_POSTGRES_URL").expect("DEV_POSTGRES_URL no definida");
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(url.trim())
+            .await
+            .unwrap_or_else(|e| panic!("no se pudo conectar a DEV_POSTGRES_URL: {e}"));
+        let vapid = vapid.expect("VAPID_PRIVATE_KEY no definida");
+        return push::send_test(&http, &db, &vapid, &contact).await;
+    }
     // Bind first: the platform's health check sees the port open while Redis is still connecting.
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
@@ -677,19 +759,44 @@ async fn main() {
         );
     }
 
+    // Lazy: Neon suspends idle branches, and the first push request may wake it; startup never waits on it.
+    let db = match std::env::var(format!("{prefix}_POSTGRES_URL")) {
+        Ok(url) if !url.trim().is_empty() => sqlx::postgres::PgPoolOptions::new()
+            .max_connections(5)
+            .acquire_timeout(Duration::from_secs(10))
+            .connect_lazy(url.trim())
+            .inspect_err(|e| tracing::error!("{prefix}_POSTGRES_URL inválida: {e}"))
+            .ok(),
+        _ => None,
+    };
+    let vapid_public = std::env::var("VAPID_PUBLIC_KEY")
+        .ok()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty());
+    if db.is_none() || vapid_public.is_none() {
+        tracing::warn!(
+            "{prefix}_POSTGRES_URL o VAPID_PUBLIC_KEY vacías: los avisos push no estarán disponibles"
+        );
+    }
+
+    if let Some(db) = db.clone() {
+        tokio::spawn(push::purge_stale(db));
+    }
+
     let state = AppState {
-        // Nominatim's usage policy requires an identifying User-Agent.
-        http: reqwest::Client::builder()
-            .user_agent("weather-viewer/0.1")
-            // A hung provider (GDACS can take >100 s) must not hold a request open forever.
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15))
-            .build()
-            .unwrap(),
+        http,
         redis,
         mem: Arc::default(),
         owm_key,
+        db,
+        vapid_public,
     };
+    match (state.db.clone(), vapid, state.vapid_public.is_some()) {
+        (Some(db), Some(vapid), true) => {
+            tokio::spawn(push::send_loop(state.clone(), db, vapid, contact));
+        }
+        _ => tracing::warn!("avisos push sin enviar: falta la base o las llaves VAPID"),
+    }
     let app = Router::new()
         // Health checks (Koyeb's HTTP check defaults to `/`): a 404 here gets the instance restarted.
         .route("/", get(|| async { "ok" }))
@@ -700,6 +807,11 @@ async fn main() {
         .route("/api/astro", get(astro))
         .route("/api/storms", get(storms))
         .route("/api/places", get(places))
+        .route("/api/push/key", get(push::key))
+        .route(
+            "/api/push/subscribe",
+            axum::routing::post(push::subscribe).delete(push::unsubscribe),
+        )
         .with_state(state);
     // Only the web client needs CORS (native apps don't send Origin checks); in dev it goes through Vite's proxy.
     let origins = cors_origins(&std::env::var("CORS_ORIGINS").unwrap_or_default());
@@ -711,7 +823,8 @@ async fn main() {
         app.layer(
             CorsLayer::new()
                 .allow_origin(AllowOrigin::list(origins))
-                .allow_methods([Method::GET])
+                .allow_methods([Method::GET, Method::POST, Method::DELETE])
+                .allow_headers([header::CONTENT_TYPE])
                 .max_age(Duration::from_secs(86_400)),
         )
     };

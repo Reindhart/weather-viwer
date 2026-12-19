@@ -6,7 +6,8 @@
 	// (404 in production: vector tiles, i.e. streets and labels, stop rendering). `?url` makes Vite emit it.
 	import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 	maplibregl.setWorkerUrl(workerUrl);
-	import { LocateFixed, Lock, Pause, Play } from '@lucide/svelte';
+	import { LocateFixed, Lock, Minus, Pause, Play, Plus } from '@lucide/svelte';
+	import { fade } from 'svelte/transition';
 	import MapLegend from './MapLegend.svelte';
 	import { RAIN_LEVELS } from './legend';
 	import { API_BASE, api } from './api';
@@ -176,12 +177,20 @@
 			() => (owmDown = true)
 		);
 
+		m.on('rotate', () => (bearing = m.getBearing()));
+		m.on('zoom', () => {
+			const z = m.getZoom();
+			atMinZoom = z <= m.getMinZoom() + 0.01;
+			atMaxZoom = z >= m.getMaxZoom() - 0.01;
+		});
+
 		const refresh = setInterval(() => loadFrames(m, () => styleLoaded), REFRESH_MS);
 		const clock = setInterval(() => (now = Date.now()), 30_000);
 		map = m;
 		return () => {
 			clearInterval(refresh);
 			clearInterval(clock);
+			clearTimeout(compassTimer);
 			ro.disconnect();
 			m.remove();
 		};
@@ -226,6 +235,22 @@
 		map?.flyTo({ center: [lon, lat], zoom: 9, essential: true });
 	}
 
+	// The compass only shows while the map is turned. After a click it stays 3 s, so the turn back to north
+	// has visible feedback, then fades out.
+	let bearing = $state(0);
+	let holdCompass = $state(false);
+	let compassTimer: ReturnType<typeof setTimeout> | undefined;
+	let atMinZoom = $state(false);
+	let atMaxZoom = $state(false);
+	const still =
+		typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+	function resetNorth() {
+		map?.resetNorthPitch({ duration: still ? 0 : 500 });
+		holdCompass = true;
+		clearTimeout(compassTimer);
+		compassTimer = setTimeout(() => (holdCompass = false), 3000);
+	}
+
 	function goLive() {
 		mode = 'live';
 		playing = false;
@@ -255,6 +280,10 @@
 	const chip = 'rounded-full px-2.5 py-1 text-xs transition';
 	const on = 'bg-amber-400 font-medium text-slate-900';
 	const off = 'bg-fg/10 hover:bg-fg/20';
+	const control =
+		'grid place-items-center bg-surface/85 text-fg shadow backdrop-blur transition hover:bg-surface focus-visible:outline-2 focus-visible:outline-sky-500';
+	const zoomButton =
+		'grid size-10 place-items-center transition hover:bg-fg/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent';
 </script>
 
 <div class="flex h-full min-h-96 flex-col overflow-hidden rounded-2xl border border-fg/10">
@@ -284,15 +313,67 @@
 			{/each}
 		</div>
 
-		<button
-			type="button"
-			class="absolute right-2 bottom-10 grid size-10 place-items-center rounded-full bg-surface/85 text-fg shadow backdrop-blur transition hover:bg-surface focus-visible:outline-2 focus-visible:outline-sky-500"
-			onclick={recenter}
-			aria-label="Centrar en mi ubicación"
-			title="Centrar en mi ubicación"
-		>
-			<LocateFixed size={20} />
-		</button>
+		<!-- Bottom-anchored, so the compass fading in on top never moves the buttons under it. -->
+		<div class="absolute right-2 bottom-10 flex flex-col items-center gap-2">
+			{#if Math.abs(bearing) > 0.5 || holdCompass}
+				<button
+					type="button"
+					class="{control} size-10 rounded-full"
+					transition:fade={{ duration: still ? 0 : 250 }}
+					onclick={resetNorth}
+					aria-label="Orientar el mapa al norte"
+					title="Orientar al norte"
+				>
+					<svg
+						viewBox="0 0 24 24"
+						class="size-6"
+						style:transform="rotate({-bearing}deg)"
+						aria-hidden="true"
+					>
+						<path d="M12 2.5 15.2 12H8.8Z" fill="#ef4444" />
+						<path d="M12 21.5 8.8 12h6.4Z" fill="currentColor" opacity="0.45" />
+					</svg>
+				</button>
+			{/if}
+
+			<div
+				class="flex flex-col overflow-hidden rounded-full bg-surface/85 text-fg shadow backdrop-blur"
+				role="group"
+				aria-label="Zoom del mapa"
+			>
+				<button
+					type="button"
+					class={zoomButton}
+					onclick={() => map?.zoomIn()}
+					disabled={atMaxZoom}
+					aria-label="Acercar"
+					title="Acercar"
+				>
+					<Plus size={20} />
+				</button>
+				<span class="mx-2.5 h-px bg-fg/15" aria-hidden="true"></span>
+				<button
+					type="button"
+					class={zoomButton}
+					onclick={() => map?.zoomOut()}
+					disabled={atMinZoom}
+					aria-label="Alejar"
+					title="Alejar"
+				>
+					<Minus size={20} />
+				</button>
+			</div>
+
+			<button
+				type="button"
+				class="{control} size-10 rounded-full"
+				onclick={recenter}
+				aria-label="Centrar en mi ubicación"
+				title="Centrar en mi ubicación"
+			>
+				<LocateFixed size={20} />
+			</button>
+		</div>
 
 		<MapLegend radar={active.radar} owm={owmActive} />
 	</div>

@@ -1,5 +1,10 @@
 package com.example.mobile
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +33,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -38,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,16 +54,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 // Native map per platform (MapLibre Native on Android). It only draws `state`; the controls live here.
 @Composable
-expect fun RadarMap(lat: Double, lon: Double, state: RadarState, modifier: Modifier)
+expect fun RadarMap(lat: Double, lon: Double, state: RadarState, modifier: Modifier, onBearing: (Double) -> Unit = {})
 
 private const val REFRESH_MS = 5 * 60_000L
 private const val FRAME_MS = 700L
@@ -77,6 +87,19 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
     var owmDown by remember { mutableStateOf(false) }
     var showLegend by remember { mutableStateOf(false) }
     var recenter by remember { mutableIntStateOf(0) }
+    var zoomIn by remember { mutableIntStateOf(0) }
+    var zoomOut by remember { mutableIntStateOf(0) }
+    var north by remember { mutableIntStateOf(0) }
+    var bearing by remember { mutableDoubleStateOf(0.0) }
+    // The compass shows only while the map is turned; after a tap it stays 3 s, so the turn back to north
+    // has visible feedback, then fades (web: RadarMap.svelte).
+    var holdCompass by remember { mutableStateOf(false) }
+    LaunchedEffect(north) {
+        if (north == 0) return@LaunchedEffect
+        holdCompass = true
+        delay(3_000)
+        holdCompass = false
+    }
     LaunchedEffect(Unit) { owmDown = !owmAvailable(http) }
     val last = (data?.frames?.size ?: 1) - 1
     val live = !playing && current == last
@@ -107,8 +130,9 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp))) {
             RadarMap(
                 lat, lon,
-                RadarState(dark, data?.host.orEmpty(), frames, current.coerceIn(0, last.coerceAtLeast(0)), radarOn, satelliteOn, if (owmDown) emptySet() else owmOn, recenter),
+                RadarState(dark, data?.host.orEmpty(), frames, current.coerceIn(0, last.coerceAtLeast(0)), radarOn, satelliteOn, if (owmDown) emptySet() else owmOn, recenter, zoomIn, zoomOut, north),
                 Modifier.matchParentSize(),
+                onBearing = { bearing = it },
             )
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LayerChip("Lluvia", radarOn) { radarOn = it }
@@ -123,12 +147,35 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
             if (radarOn || activeScales.isNotEmpty()) {
                 CompactLegend(radarOn, activeScales, Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 36.dp)) { showLegend = true }
             }
-            FilledIconButton(
-                onClick = { recenter++ },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = p.gradient.last().copy(alpha = 0.92f), contentColor = p.fg),
+            val container = p.gradient.last().copy(alpha = 0.92f)
+            val controlColors = IconButtonDefaults.filledIconButtonColors(containerColor = container, contentColor = p.fg)
+            // Bottom-anchored, so the compass fading in on top never moves the buttons under it.
+            Column(
+                Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Lucide.LocateFixed, "Centrar en mi ubicación", Modifier.size(22.dp))
+                AnimatedVisibility(abs(bearing) > 0.5 || holdCompass, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
+                    FilledIconButton(
+                        onClick = { north++ },
+                        modifier = Modifier.size(48.dp).semantics { contentDescription = "Orientar el mapa al norte" },
+                        colors = controlColors,
+                    ) {
+                        CompassNeedle(bearing, p.fg, Modifier.size(26.dp))
+                    }
+                }
+                Column(Modifier.clip(RoundedCornerShape(24.dp)).background(container), horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(onClick = { zoomIn++ }, modifier = Modifier.size(48.dp)) {
+                        Icon(Lucide.Plus, "Acercar", Modifier.size(22.dp), tint = p.fg)
+                    }
+                    Box(Modifier.width(24.dp).height(1.dp).background(p.fg.copy(alpha = 0.15f)))
+                    IconButton(onClick = { zoomOut++ }, modifier = Modifier.size(48.dp)) {
+                        Icon(Lucide.Minus, "Alejar", Modifier.size(22.dp), tint = p.fg)
+                    }
+                }
+                FilledIconButton(onClick = { recenter++ }, modifier = Modifier.size(48.dp), colors = controlColors) {
+                    Icon(Lucide.LocateFixed, "Centrar en mi ubicación", Modifier.size(22.dp))
+                }
             }
             if (failed) {
                 Text(
@@ -143,6 +190,21 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
             onLive = { playing = false; current = last },
             onSeek = { playing = false; current = it },
         )
+    }
+}
+
+// Needle with a red north half, turned so it always points at the map's north (web: the compass SVG).
+@Composable
+private fun CompassNeedle(bearing: Double, fg: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        rotate(-bearing.toFloat()) {
+            val c = center
+            val half = size.width * 0.14f
+            val northHalf = Path().apply { moveTo(c.x, size.height * 0.08f); lineTo(c.x + half, c.y); lineTo(c.x - half, c.y); close() }
+            val southHalf = Path().apply { moveTo(c.x, size.height * 0.92f); lineTo(c.x - half, c.y); lineTo(c.x + half, c.y); close() }
+            drawPath(northHalf, Color(0xFFEF4444))
+            drawPath(southHalf, fg.copy(alpha = 0.45f))
+        }
     }
 }
 

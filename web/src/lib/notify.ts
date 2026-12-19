@@ -1,5 +1,7 @@
 // System notifications through the browser while the app is open (also in a background tab).
-// shortcut: nothing arrives with every tab closed; that needs Web Push (VAPID + a backend scheduler).
+// shortcut: syncPush registers the browser for Web Push, but the backend doesn't send yet; until it does,
+// nothing arrives with every tab closed.
+import { api } from './api.ts';
 import { HEALTH_IDS, type HealthId } from './weather.ts';
 
 export type NotifySettings = {
@@ -54,6 +56,98 @@ export function send(
 	sent[key] = now;
 	localStorage.setItem(SENT, JSON.stringify(sent));
 	void show(body, key);
+}
+
+// Every switch as the backend names it (push::KINDS); "radius" goes with `km`.
+export const pushKinds = (s: NotifySettings): string[] => [
+	...(s.startEnd ? ['start_end'] : []),
+	...(s.radius ? ['radius'] : []),
+	...(s.extreme ? ['extreme'] : []),
+	...(s.storms ? ['storms'] : []),
+	...HEALTH_IDS.filter((id) => s.health[id])
+];
+
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
+
+// Consent for real-time (Web Push) notifications, tied to the notice's version: a new notice asks again.
+export const PRIVACY_VERSION = 1;
+const CONSENT = 'push:consent';
+export type Consent = { accepted: boolean; v: number; at: string };
+export function loadConsent(): Consent | null {
+	try {
+		const c = JSON.parse(localStorage.getItem(CONSENT) ?? 'null') as Consent | null;
+		return c?.v === PRIVACY_VERSION ? c : null;
+	} catch {
+		return null;
+	}
+}
+export function saveConsent(accepted: boolean): Consent {
+	const c = { accepted, v: PRIVACY_VERSION, at: new Date().toISOString() };
+	localStorage.setItem(CONSENT, JSON.stringify(c));
+	return c;
+}
+
+/** No consent: stop registering and drop the browser's push subscription, so nothing can arrive. The
+ * backend row is kept as it was; it is no longer refreshed and the backend deletes it after 60 idle days. */
+export async function stopPush() {
+	clearTimeout(pushTimer);
+	try {
+		const reg = await navigator.serviceWorker?.getRegistration();
+		await (await reg?.pushManager.getSubscription())?.unsubscribe();
+	} catch (e) {
+		console.warn('no se pudo cancelar la suscripción push', e);
+	}
+}
+
+// Switch flips reach the backend after a pause, so flipping on and off quickly costs one request.
+// A burst (6 flips in 30 s) stretches the pause to 8 s. Only a courtesy for real users: a bot skips this
+// page, so the backend counts bursts on its own and flags the browser (warning, then bot).
+let pushTimer: ReturnType<typeof setTimeout> | undefined;
+let flips: number[] = [];
+export function syncPushSoon(kinds: string[], lat: number, lon: number, km: number) {
+	const now = Date.now();
+	flips = [...flips.filter((t) => now - t < 30_000), now];
+	clearTimeout(pushTimer);
+	pushTimer = setTimeout(
+		() => void syncPush(kinds, lat, lon, km),
+		flips.length >= 6 ? 8_000 : 3_000
+	);
+}
+
+/** Registers this browser for Web Push with `kinds` at a ~25 km cell, or forgets it when `kinds` is empty. */
+async function syncPush(kinds: string[], lat: number, lon: number, km: number) {
+	try {
+		if (!('PushManager' in window) || Notification.permission !== 'granted') return;
+		const reg = await navigator.serviceWorker?.getRegistration();
+		if (!reg) return;
+		let sub = await reg.pushManager.getSubscription();
+		if (!kinds.length) {
+			if (!sub) return;
+			await fetch(api('/api/push/subscribe'), {
+				method: 'DELETE',
+				headers: JSON_HEADERS,
+				body: JSON.stringify({ endpoint: sub.endpoint })
+			});
+			await sub.unsubscribe();
+			return;
+		}
+		if (!sub) {
+			const key = await fetch(api('/api/push/key'));
+			if (!key.ok) return; // backend without push: the local alerts keep working
+			sub = await reg.pushManager.subscribe({
+				userVisibleOnly: true,
+				applicationServerKey: await key.text()
+			});
+		}
+		const res = await fetch(api('/api/push/subscribe'), {
+			method: 'POST',
+			headers: JSON_HEADERS,
+			body: JSON.stringify({ ...sub.toJSON(), lat, lon, kinds, radius_km: km })
+		});
+		if (!res.ok) console.warn('suscripción push rechazada', res.status);
+	} catch (e) {
+		console.warn('suscripción push fallida', e);
+	}
 }
 
 // Through the service worker when there is one: Chrome on Android only allows that way

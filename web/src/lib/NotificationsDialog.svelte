@@ -4,7 +4,16 @@
 	import { HEALTH_IDS, HEALTH_LABELS, type HealthId } from './weather.ts';
 
 	type Toggle = 'startEnd' | 'radius' | 'extreme' | 'storms';
-	let { settings = $bindable() }: { settings: NotifySettings } = $props();
+	let {
+		settings = $bindable(),
+		realtime,
+		onRealtime
+	}: {
+		settings: NotifySettings;
+		// Whether the visitor accepted the privacy notice for real-time (Web Push) notifications.
+		realtime: boolean;
+		onRealtime: (on: boolean) => void;
+	} = $props();
 	let dialog: HTMLDialogElement;
 	let denied = $state(false);
 
@@ -147,6 +156,30 @@
 					: (denied = true)}
 		>
 			Probar
+		</button>
+	</div>
+
+	<div
+		class="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-fg/[0.05] p-3"
+	>
+		<p class="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-fg/65">
+			{realtime
+				? 'Los avisos te llegan aunque cierres el sitio.'
+				: 'Ahora los avisos solo llegan con el sitio abierto.'}
+		</p>
+		<button
+			class="rounded-full px-4 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 {realtime
+				? 'bg-fg/10 hover:bg-fg/20'
+				: 'bg-sky-600 text-white hover:bg-sky-500'}"
+			onclick={() => {
+				// The consent drawer sits under this modal's backdrop, so close first.
+				if (!realtime) dialog.close();
+				onRealtime(!realtime);
+			}}
+		>
+			{realtime
+				? 'Desactivar notificaciones en tiempo real'
+				: 'Activar notificaciones en tiempo real'}
 		</button>
 	</div>
 </dialog>
