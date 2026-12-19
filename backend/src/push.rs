@@ -10,9 +10,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use web_push_native::{
-    Auth, WebPushBuilder, jwt_simple::algorithms::ES256KeyPair, p256::PublicKey,
+use web_push_native::jwt_simple::algorithms::{
+    ECDSAP256KeyPairLike, ECDSAP256PublicKeyLike, ES256KeyPair,
 };
+use web_push_native::jwt_simple::claims::Claims;
+use web_push_native::{Auth, WebPushBuilder, p256::PublicKey};
 
 /// Alerts a browser can ask for: the web's rain start/end, rain ring, extreme and cyclone switches plus
 /// weather::HEALTH_IDS. "radius" also needs `radius_km`.
@@ -473,6 +475,7 @@ async fn send_round(
         None
     };
     let now = unix_now();
+    let mut pushed = 0;
     for ((la4, lo4), targets) in cells {
         let (lat, lon) = (la4 as f64 / 4.0, lo4 as f64 / 4.0);
         let base = [
@@ -551,6 +554,7 @@ async fn send_round(
                     // round. shortcut: the row stays until the 60-day purge, as the privacy notice says;
                     // delete it here instead if that notice changes.
                     Outcome::Sent | Outcome::Gone => {
+                        pushed += 1;
                         t.sent.insert(a.key, now);
                         changed = true;
                     }
@@ -566,6 +570,9 @@ async fn send_round(
                     .await?;
             }
         }
+    }
+    if pushed > 0 {
+        tracing::info!("push: {pushed} avisos enviados");
     }
     Ok(())
 }
@@ -601,11 +608,33 @@ async fn deliver(
             .map_err(|e| e.to_string())?;
         let ua_public = PublicKey::from_sec1_bytes(&b64(&t.p256dh)?).map_err(|e| e.to_string())?;
         let auth = Auth::try_from(b64(&t.auth)?.as_slice()).map_err(|e| e.to_string())?;
-        let built = WebPushBuilder::new(endpoint, ua_public, auth)
+        let audience = format!(
+            "{}://{}",
+            endpoint.scheme_str().unwrap_or("https"),
+            endpoint.host().unwrap_or("")
+        );
+        let mut built = WebPushBuilder::new(endpoint, ua_public, auth)
             .with_valid_duration(PUSH_TTL)
-            .with_vapid(vapid, contact)
             .build(payload)
             .map_err(|e| e.to_string())?;
+        // VAPID signed here instead of with `with_vapid`: that one stamps iat/nbf with this machine's "now",
+        // and a clock a fraction of a second ahead of the push service's gets "invalid JWT" about half the
+        // time. RFC 8292 only needs aud, exp and sub.
+        let mut claims = Claims::create(PUSH_TTL.into())
+            .with_audience(audience)
+            .with_subject(contact);
+        claims.issued_at = None;
+        claims.invalid_before = None;
+        let token = vapid.sign(claims).map_err(|e| e.to_string())?;
+        let k = Base64UrlUnpadded::encode_string(
+            &vapid.public_key().public_key().to_bytes_uncompressed(),
+        );
+        let header = format!("vapid t={token}, k={k}")
+            .parse()
+            .map_err(|e: axum::http::header::InvalidHeaderValue| e.to_string())?;
+        built
+            .headers_mut()
+            .insert(axum::http::header::AUTHORIZATION, header);
         reqwest::Request::try_from(built).map_err(|e| e.to_string())
     })();
     let request = match request {
@@ -619,9 +648,16 @@ async fn deliver(
         Ok(r) if r.status().is_success() => Outcome::Sent,
         Ok(r) if matches!(r.status().as_u16(), 404 | 410) => Outcome::Gone,
         Ok(r) => {
+            let status = r.status();
+            let why: String = r
+                .text()
+                .await
+                .unwrap_or_default()
+                .chars()
+                .take(200)
+                .collect();
             tracing::warn!(
-                "push: servicio respondió {} (suscripción {})",
-                r.status(),
+                "push: servicio respondió {status} (suscripción {}): {why}",
                 t.id
             );
             Outcome::Failed

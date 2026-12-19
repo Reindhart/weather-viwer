@@ -120,6 +120,8 @@ OPENWEATHER_API_KEY=
 # Web Push (avisos con el navegador cerrado). Un par P-256 para dev y prod; la privada nunca sale del backend.
 VAPID_PUBLIC_KEY=
 VAPID_PRIVATE_KEY=
+# Contacto que ven los servicios push (mailto: o https://). Vacío: el primer origen de CORS_ORIGINS.
+VAPID_SUBJECT=
 
 # Orígenes de la web que pueden llamar a la API desde el navegador, separados por coma. Vacío en desarrollo
 # (Vite hace proxy); en producción, el dominio de la web, p. ej. https://clima.tudominio.com
@@ -133,6 +135,10 @@ se ocultan. `backend/.env` nunca se sube al repo.
 
 **Migraciones.** Viven en `backend/migrations/` (archivos numerados, idempotentes). `cargo run -- migrate`
 las aplica a `DEV_POSTGRES_URL`; para producción, con `APP_ENV=production`, hace falta `cargo run -- migrate --yes`. sqlx guarda cuáles ya corrieron, así que repetirlo no hace nada.
+
+**Web Push.** Con la base y las llaves VAPID, el backend revisa cada 15 min el pronóstico de cada celda con
+suscriptores y manda los avisos nuevos (`src/alerts.rs` + `src/push.rs`). `cargo run -- push-test` manda una
+notificación de prueba a todas las suscripciones de `DEV_POSTGRES_URL` (en producción se niega).
 
 **Caché.** Hay dos niveles: memoria del proceso (tope de 48 MB) y Redis. Lo que se lee de Redis se queda 60 s en
 memoria, así que las peticiones repetidas no gastan el ancho de banda de Upstash (plan gratuito: 250 MB y

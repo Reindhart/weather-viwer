@@ -1,6 +1,5 @@
-// System notifications through the browser while the app is open (also in a background tab).
-// shortcut: syncPush registers the browser for Web Push, but the backend doesn't send yet; until it does,
-// nothing arrives with every tab closed.
+// System notifications through the browser while the app is open (also in a background tab), plus the
+// Web Push registration (syncPush) the backend uses to send them with every tab closed (push.rs).
 import { api } from './api.ts';
 import { HEALTH_IDS, type HealthId } from './weather.ts';
 
