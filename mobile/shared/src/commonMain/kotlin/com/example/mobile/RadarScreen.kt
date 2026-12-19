@@ -91,13 +91,13 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
     var zoomOut by remember { mutableIntStateOf(0) }
     var north by remember { mutableIntStateOf(0) }
     var bearing by remember { mutableDoubleStateOf(0.0) }
-    // The compass shows only while the map is turned; after a tap it stays 3 s, so the turn back to north
+    // The compass shows only while the map is turned; after a tap it stays 1.5 s, so the turn back to north
     // has visible feedback, then fades (web: RadarMap.svelte).
     var holdCompass by remember { mutableStateOf(false) }
     LaunchedEffect(north) {
         if (north == 0) return@LaunchedEffect
         holdCompass = true
-        delay(3_000)
+        delay(1_500)
         holdCompass = false
     }
     LaunchedEffect(Unit) { owmDown = !owmAvailable(http) }

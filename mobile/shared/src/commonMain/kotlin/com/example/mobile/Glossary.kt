@@ -105,7 +105,7 @@ val GLOSSARY: Map<String, Topic> = mapOf(
     "precipitation" to Topic(
         "Precipitación",
         "El agua que cae como lluvia, llovizna, nieve o granizo, medida como la altura que alcanzaría sobre un suelo plano.",
-        "Se mide con pluviómetros: 1 mm equivale a 1 litro de agua por metro cuadrado. Se muestra la del periodo más reciente.",
+        "Se mide con pluviómetros: 1 mm equivale a 1 litro de agua por metro cuadrado. En «Ahora» es lo que cayó en los últimos 15 minutos; por horas y por días, lo que se espera en ese periodo.",
         listOf(
             Band(0.5, "Menos de 0.5 mm", "Llovizna o nada", "Apenas moja el suelo."),
             Band(2.5, "0.5–2.5 mm", "Ligera", "Moja sin dejar charcos grandes."),

@@ -251,7 +251,7 @@ export const GLOSSARY: Record<TopicId, Topic> = {
 	precipitation: {
 		title: 'Precipitación',
 		what: 'El agua que cae como lluvia, llovizna, nieve o granizo, medida como la altura que alcanzaría sobre un suelo plano.',
-		how: 'Se mide con pluviómetros: 1 mm equivale a 1 litro de agua por metro cuadrado. Se muestra la del periodo más reciente.',
+		how: 'Se mide con pluviómetros: 1 mm equivale a 1 litro de agua por metro cuadrado. En «Ahora» es lo que cayó en los últimos 15 minutos; por horas y por días, lo que se espera en ese periodo.',
 		bands: [
 			{
 				upTo: 0.5,

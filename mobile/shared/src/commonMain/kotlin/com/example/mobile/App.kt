@@ -429,7 +429,7 @@ private fun LazyListScope.now(f: Forecast, storms: List<Storm>, st: Settings, on
             val rows = listOf(
                 Cond("cloudy", "Nubosidad", "${cur.cloudCover}%", "clouds", cur.cloudCover.toDouble()),
                 Cond("eye", "Visibilidad", "${(cur.visibility / 1000).f0()} km", "visibility", cur.visibility / 1000),
-                Cond("raindrop", "Precipitación", "${cur.precipitation} mm", "precipitation", cur.precipitation),
+                Cond("raindrop", "Precipitación (últimos 15 min)", "${cur.precipitation} mm", "precipitation", cur.precipitation),
                 Cond("thermometer-colder", "Punto de rocío", st.deg(cur.dewPoint), "dew", cur.dewPoint),
             )
             // Two columns need ~280 dp of card, or values like "6 Moderado" break mid-word; narrow phones get one.

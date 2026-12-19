@@ -70,13 +70,17 @@ pub struct View {
     pub size: Size,
 }
 
+/// Zoom the radar opens at and the recenter button flies back to: close enough for streets (radar tiles
+/// overzoom past 7). Same value in every port.
+pub const HOME_ZOOM: f64 = 9.0;
+
 impl View {
     pub fn new(lat: f64, lon: f64) -> Self {
         // Until the canvas reports its size; generous so the first tiles cover a large window.
         View {
             lat,
             lon,
-            zoom: 6.0,
+            zoom: HOME_ZOOM,
             size: Size::new(1100.0, 900.0),
         }
     }

@@ -37,6 +37,10 @@ fun radarTileUrl(host: String, f: RadarFrame, size: Int = 256) = "$host${f.path}
 suspend fun fetchRadarFrames(http: HttpClient): RadarFrames = parseRainViewer(http.get(RAINVIEWER_URL).bodyAsText())
 
 // What the native map draws; the Compose controls own it.
+/** Zoom the radar opens at and the recenter button flies back to: close enough for streets (radar tiles
+ * overzoom past 7). Same value in every port. */
+const val HOME_ZOOM = 9.0
+
 data class RadarState(
     val dark: Boolean,
     val host: String,

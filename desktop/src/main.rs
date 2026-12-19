@@ -694,8 +694,7 @@ impl App {
             }
             Msg::Recenter => {
                 (self.view.lat, self.view.lon) = (self.coords.lat, self.coords.lon);
-                // Close enough for streets; radar tiles overzoom past 7.
-                self.view.zoom = 9.0;
+                self.view.zoom = map::HOME_ZOOM;
                 return self.fetch_tiles();
             }
 
@@ -1483,7 +1482,7 @@ impl App {
             ),
             (
                 "raindrop",
-                "Precipitación",
+                "Precipitación (últimos 15 min)",
                 format!("{} mm", cur.precipitation),
                 "precipitation",
                 cur.precipitation,

@@ -148,7 +148,7 @@
 			container,
 			style: STYLES[theme],
 			center: [lon, lat],
-			zoom: 6,
+			zoom: HOME_ZOOM,
 			// Below ~2 the world is shorter than the map and MapLibre moves the center, so zooming back in lands elsewhere.
 			minZoom: 2,
 			attributionControl: { compact: true }
@@ -229,13 +229,15 @@
 		});
 	});
 
-	// Back to the user's location, close enough to see streets (radar tiles overzoom past 7).
+	// Zoom the map opens at and recenter flies back to: close enough to see streets (radar tiles overzoom past 7).
+	// Same value in every port.
+	const HOME_ZOOM = 9;
 	function recenter() {
 		marker?.setLngLat([lon, lat]);
-		map?.flyTo({ center: [lon, lat], zoom: 9, essential: true });
+		map?.flyTo({ center: [lon, lat], zoom: HOME_ZOOM, essential: true });
 	}
 
-	// The compass only shows while the map is turned. After a click it stays 3 s, so the turn back to north
+	// The compass only shows while the map is turned. After a click it stays 1.5 s, so the turn back to north
 	// has visible feedback, then fades out.
 	let bearing = $state(0);
 	let holdCompass = $state(false);
@@ -248,7 +250,7 @@
 		map?.resetNorthPitch({ duration: still ? 0 : 500 });
 		holdCompass = true;
 		clearTimeout(compassTimer);
-		compassTimer = setTimeout(() => (holdCompass = false), 3000);
+		compassTimer = setTimeout(() => (holdCompass = false), 1500);
 	}
 
 	function goLive() {

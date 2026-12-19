@@ -83,7 +83,7 @@ private class RadarController(
         // onStart/onResume come from the lifecycle observer, which replays them when added.
         view = MapView(context).apply { onCreate(null) }
         view.getMapAsync { m ->
-            m.cameraPosition = CameraPosition.Builder().target(LatLng(lat, lon)).zoom(5.5).build()
+            m.cameraPosition = CameraPosition.Builder().target(LatLng(lat, lon)).zoom(HOME_ZOOM).build()
             // Two-finger rotation is on; the compass that turns it back is drawn in Compose (RadarScreen),
             // so MapLibre's own (which hides the instant north is reached) is off.
             m.uiSettings.isCompassEnabled = false
@@ -100,8 +100,7 @@ private class RadarController(
         val m = map ?: return
         if (s.recenter != recentered) {
             recentered = s.recenter
-            // Close enough for streets; radar tiles overzoom past 7.
-            m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), 9.0), 900)
+            m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), HOME_ZOOM), 900)
         }
         if (s.zoomIn != zoomedIn) {
             zoomedIn = s.zoomIn

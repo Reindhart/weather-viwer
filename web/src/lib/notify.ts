@@ -99,18 +99,29 @@ export async function stopPush() {
 }
 
 // Switch flips reach the backend after a pause, so flipping on and off quickly costs one request.
-// A burst (6 flips in 30 s) stretches the pause to 8 s. Only a courtesy for real users: a bot skips this
-// page, so the backend counts bursts on its own and flags the browser (warning, then bot).
+// A burst (6 flips in 30 s) stretches the pause to 8 s. On top of that, this browser never sends more than
+// MAX_SENDS requests in 30 s, counted across tabs and reloads: the backend flags 6 in 30 s (push.rs BURST),
+// so a person switching everything on, one by one, can't be flagged; only something skipping this page can.
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
 let flips: number[] = [];
+const SENDS = 'push:sends';
+const MAX_SENDS = 3;
 export function syncPushSoon(kinds: string[], lat: number, lon: number, km: number) {
 	const now = Date.now();
 	flips = [...flips.filter((t) => now - t < 30_000), now];
 	clearTimeout(pushTimer);
-	pushTimer = setTimeout(
-		() => void syncPush(kinds, lat, lon, km),
-		flips.length >= 6 ? 8_000 : 3_000
-	);
+	const send = () => {
+		const at = Date.now();
+		const sends = (JSON.parse(localStorage.getItem(SENDS) ?? '[]') as number[]).filter(
+			(t) => at - t < 30_000
+		);
+		// Window full: wait until its oldest request leaves it (a newer flip still replaces this one).
+		if (sends.length >= MAX_SENDS)
+			return void (pushTimer = setTimeout(send, sends[0] + 30_000 - at));
+		localStorage.setItem(SENDS, JSON.stringify([...sends, at]));
+		void syncPush(kinds, lat, lon, km);
+	};
+	pushTimer = setTimeout(send, flips.length >= 6 ? 8_000 : 3_000);
 }
 
 /** Registers this browser for Web Push with `kinds` at a ~25 km cell, or forgets it when `kinds` is empty. */

@@ -538,7 +538,7 @@
 						)}
 						{@render cond(
 							'raindrop',
-							'Precipitación',
+							'Precipitación (últimos 15 min)',
 							`${cur.precipitation} mm`,
 							'precipitation',
 							cur.precipitation
