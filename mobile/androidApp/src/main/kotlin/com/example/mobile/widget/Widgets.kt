@@ -27,6 +27,8 @@ import com.example.mobile.WidgetRepo
 import com.example.mobile.aqiLevel
 import com.example.mobile.aqiShort
 import com.example.mobile.initPlatform
+import com.example.mobile.loadIndicators
+import com.example.mobile.reading
 import com.example.mobile.mascot
 import com.example.mobile.mascotLabel
 import com.example.mobile.minutesOfDay
@@ -51,10 +53,11 @@ enum class Kind(val layout: Int) {
     Hours(R.layout.widget_hours), Days(R.layout.widget_days), Clear(R.layout.widget_clear), ClearSmall(R.layout.widget_clear_small),
     Moon(R.layout.widget_moon), Sun(R.layout.widget_sun), Penguin(R.layout.widget_penguin), PenguinHours(R.layout.widget_penguin_hours),
     Glacier(R.layout.widget_glacier), GlacierHours(R.layout.widget_glacier_hours), Radar(R.layout.widget_radar),
+    Indicators(R.layout.widget_indicators),
 }
 
 // Widgets whose background is the weather's sky (SkyRoot layouts).
-private val SKY_KINDS = setOf(Kind.Forecast, Kind.Summary, Kind.Compact, Kind.Hours, Kind.Days, Kind.PenguinHours, Kind.Glacier, Kind.GlacierHours)
+private val SKY_KINDS = setOf(Kind.Forecast, Kind.Summary, Kind.Compact, Kind.Hours, Kind.Days, Kind.PenguinHours, Kind.Glacier, Kind.GlacierHours, Kind.Indicators)
 
 internal val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -92,7 +95,7 @@ abstract class WeatherWidget(private val kind: Kind) : AppWidgetProvider() {
             val data = WidgetRepo.load()
             if (data != null && this is RadarWidget) return@async drawRadar(context, ids, data)
             ids.forEach { id ->
-                val views = if (data == null) Render.message(context) else Render.views(context, kind, data, manager.getAppWidgetOptions(id))
+                val views = if (data == null) Render.message(context) else Render.views(context, kind, data, manager.getAppWidgetOptions(id), id)
                 manager.updateAppWidget(id, views)
             }
         }
@@ -112,6 +115,7 @@ class PenguinWidget : WeatherWidget(Kind.Penguin)
 class PenguinHoursWidget : WeatherWidget(Kind.PenguinHours)
 class GlacierWidget : WeatherWidget(Kind.Glacier)
 class GlacierHoursWidget : WeatherWidget(Kind.GlacierHours)
+class IndicatorsWidget : WeatherWidget(Kind.Indicators)
 
 internal object Render {
     private const val ICONS = "composeResources/mobile.shared.generated.resources/drawable"
@@ -149,7 +153,7 @@ internal object Render {
         return (w * d).roundToInt() to (h * d).roundToInt()
     }
 
-    fun views(context: Context, kind: Kind, d: WidgetData, options: Bundle): RemoteViews {
+    fun views(context: Context, kind: Kind, d: WidgetData, options: Bundle, id: Int): RemoteViews {
         val v = RemoteViews(context.packageName, kind.layout)
         val s = d.settings
         val f = d.forecast
@@ -198,8 +202,29 @@ internal object Render {
                 if (kind == Kind.GlacierHours) hours(context, v, d, 6)
             }
             Kind.Radar -> Unit // RadarWidget draws itself
+            Kind.Indicators -> indicators(context, v, d, id)
         }
         return v
+    }
+
+    // Up to six picked readings, three per row; the second row hides when three or fewer fit in the first.
+    private fun indicators(context: Context, v: RemoteViews, d: WidgetData, id: Int) {
+        v.setOnClickPendingIntent(R.id.edit, IndicatorsConfigActivity.open(context, id))
+        val cells = loadIndicators(id).mapNotNull { reading(it, d.forecast, d.settings, minutesOfDay()) }
+        v.removeAllViews(R.id.row1)
+        v.removeAllViews(R.id.row2)
+        cells.forEachIndexed { i, r ->
+            val cell = RemoteViews(context.packageName, R.layout.cell_indicator)
+            cell.setTextViewText(R.id.label, r.label)
+            cell.setTextViewText(R.id.value, r.value)
+            if (r.band == null) cell.setViewVisibility(R.id.band_row, View.GONE)
+            else cell.setTextViewText(R.id.band, r.band)
+            if (r.color == null) cell.setViewVisibility(R.id.dot, View.GONE)
+            else cell.setInt(R.id.dot, "setColorFilter", r.color!!.toInt())
+            cell.setContentDescription(R.id.value, listOfNotNull(r.label, r.value, r.band).joinToString(", "))
+            v.addView(if (i < 3) R.id.row1 else R.id.row2, cell)
+        }
+        v.setViewVisibility(R.id.row2, if (cells.size > 3) View.VISIBLE else View.GONE)
     }
 
     private fun aqiChip(v: RemoteViews, aqi: Int?) {

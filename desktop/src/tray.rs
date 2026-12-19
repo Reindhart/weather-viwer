@@ -40,7 +40,9 @@ mod imp {
     use crate::widgets::Kind;
     use std::cell::RefCell;
     use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-    use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+    use tray_icon::{
+        Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    };
 
     // The tray icon and its check items live on the UI thread (they are not Send).
     thread_local! {
@@ -53,8 +55,7 @@ mod imp {
         let checks: Vec<_> = Kind::ALL
             .iter()
             .map(|k| {
-                let item =
-                    CheckMenuItem::with_id(k.id(), k.title(), true, open.contains(k), None);
+                let item = CheckMenuItem::with_id(k.id(), k.title(), true, open.contains(k), None);
                 (*k, item)
             })
             .collect();

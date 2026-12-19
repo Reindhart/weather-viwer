@@ -288,7 +288,6 @@ pub fn decode(buf: &[u8]) -> Result<Tile, String> {
 mod tests {
     use super::*;
 
-
     fn varint(mut v: u64, out: &mut Vec<u8>) {
         while v >= 0x80 {
             out.push((v as u8) | 0x80);

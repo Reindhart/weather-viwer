@@ -21,6 +21,8 @@ fun initPlatform(context: Context) {
     appContext = context.applicationContext
 }
 
+internal fun appContext(): Context? = appContext
+
 private fun file(name: String) = appContext?.let { File(it.filesDir, "$name.txt") }
 
 actual fun loadText(name: String): String? = file(name)?.takeIf { it.exists() }?.readText()

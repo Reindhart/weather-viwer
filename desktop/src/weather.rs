@@ -177,15 +177,31 @@ pub fn alert_icon(kind: &str) -> &'static str {
 
 // Extreme-weather thresholds over the next `hours` from index `start`: first hour hit and worst value.
 // Derived from the model, not an official warning.
-pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAlert> {
-    let idx: Vec<usize> = (start..(start + hours).min(h.time.len())).collect();
-    let rule = |kind: &'static str,
-                title: &'static str,
-                hit: &dyn Fn(usize) -> bool,
-                value: &dyn Fn(usize) -> f64,
-                min: bool,
-                detail: &dyn Fn(f64) -> String| {
-        let hits: Vec<usize> = idx.iter().copied().filter(|&i| hit(i)).collect();
+// Threshold rules over the next `hours` from `start`: each reports its first hour and its worst value
+// (web: rulesOver).
+struct Rules<'a> {
+    time: &'a [String],
+    idx: Vec<usize>,
+}
+
+impl<'a> Rules<'a> {
+    fn new(h: &'a Hourly, start: usize, hours: usize) -> Self {
+        Rules {
+            time: &h.time,
+            idx: (start..(start + hours).min(h.time.len())).collect(),
+        }
+    }
+
+    fn rule(
+        &self,
+        kind: &'static str,
+        title: &'static str,
+        hit: &dyn Fn(usize) -> bool,
+        value: &dyn Fn(usize) -> f64,
+        min: bool,
+        detail: &dyn Fn(f64) -> String,
+    ) -> Option<ExtremeAlert> {
+        let hits: Vec<usize> = self.idx.iter().copied().filter(|&i| hit(i)).collect();
         let first = *hits.first()?;
         let vals = hits.iter().map(|&i| value(i));
         let worst = if min {
@@ -197,11 +213,15 @@ pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAler
             kind,
             title,
             detail: detail(worst),
-            at: h.time[first].clone(),
+            at: self.time[first].clone(),
         })
-    };
+    }
+}
+
+pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAlert> {
+    let r = Rules::new(h, start, hours);
     let code = |i: usize| h.weather_code[i];
-    let hail = rule(
+    let hail = r.rule(
         "hail",
         "Tormenta con granizo",
         &|i| code(i) == 96 || code(i) == 99,
@@ -212,7 +232,7 @@ pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAler
     let storm = if hail.is_some() {
         None
     } else {
-        rule(
+        r.rule(
             "storm",
             "Tormenta eléctrica",
             &|i| code(i) == 95,
@@ -224,7 +244,7 @@ pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAler
     [
         hail,
         storm,
-        rule(
+        r.rule(
             "rain",
             "Lluvia intensa",
             &|i| h.precipitation[i] >= 15.0,
@@ -232,7 +252,7 @@ pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAler
             false,
             &|v| format!("Hasta {} mm en una hora.", v.round()),
         ),
-        rule(
+        r.rule(
             "wind",
             "Rachas fuertes",
             &|i| h.wind_gusts[i] >= 70.0,
@@ -240,7 +260,7 @@ pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAler
             false,
             &|v| format!("Rachas de hasta {} km/h.", v.round()),
         ),
-        rule(
+        r.rule(
             "heat",
             "Calor extremo",
             &|i| h.apparent_temperature[i] >= 40.0,
@@ -248,7 +268,7 @@ pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAler
             false,
             &|v| format!("Sensación térmica de hasta {}°C.", v.round()),
         ),
-        rule(
+        r.rule(
             "frost",
             "Helada",
             &|i| h.temperature[i] <= 0.0,
@@ -256,7 +276,7 @@ pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAler
             true,
             &|v| format!("Temperatura de hasta {}°C.", v.round()),
         ),
-        rule(
+        r.rule(
             "uv",
             "Radiación UV extrema",
             &|i| h.uv_index[i] >= 11.0,
@@ -275,6 +295,129 @@ pub fn extreme_alerts(h: &Hourly, start: usize, hours: usize) -> Vec<ExtremeAler
     .collect()
 }
 
+/// Health indicators the user can be warned about, one switch each (same ids and order in every port).
+pub const HEALTH_IDS: [&str; 7] = ["uv", "wind", "visibility", "rain", "dew", "humidity", "air"];
+
+/// Settings switch for each: title and when it fires.
+pub const HEALTH_LABELS: [(&str, &str); 7] = [
+    (
+        "Índice UV muy alto",
+        "UV de 8 o más: la piel sin protección se quema en minutos.",
+    ),
+    ("Viento muy fuerte", "Viento sostenido de 50 km/h o más."),
+    (
+        "Baja visibilidad",
+        "Niebla con menos de 1 km de visibilidad.",
+    ),
+    ("Precipitación fuerte", "10 mm o más de lluvia en una hora."),
+    ("Bochorno opresivo", "Punto de rocío de 24 °C o más."),
+    ("Humedad muy alta", "Más de 80 % de humedad relativa."),
+    (
+        "Mala calidad del aire",
+        "Índice de calidad del aire mayor a 100.",
+    ),
+];
+
+/// Unhealthy ranges over the next `hours`, on the glossary's bands (web: healthAlerts). Air uses the
+/// current value only: the backend has no air forecast. Order follows HEALTH_IDS.
+pub fn health_alerts(
+    h: &Hourly,
+    start: usize,
+    aqi: Option<i32>,
+    hours: usize,
+) -> Vec<ExtremeAlert> {
+    let r = Rules::new(h, start, hours);
+    let air = aqi
+        .filter(|&a| a > 100 && start < h.time.len())
+        .map(|a| ExtremeAlert {
+            kind: "air",
+            title: "Mala calidad del aire",
+            detail: format!(
+                "ICA {a}, {}. Reduce la actividad al aire libre, sobre todo si eres sensible.",
+                aqi_level(a).0.to_lowercase()
+            ),
+            at: h.time[start].clone(),
+        });
+    [
+        r.rule(
+            "uv",
+            "Índice UV muy alto",
+            &|i| h.uv_index[i] >= 8.0,
+            &|i| h.uv_index[i],
+            false,
+            &|v| {
+                format!(
+                    "Hasta {}. Usa protector solar y evita el sol de 11 a 16 h.",
+                    v.round()
+                )
+            },
+        ),
+        r.rule(
+            "wind",
+            "Viento muy fuerte",
+            &|i| h.wind_speed[i] >= 50.0,
+            &|i| h.wind_speed[i],
+            false,
+            &|v| format!("Viento sostenido de hasta {} km/h.", v.round()),
+        ),
+        r.rule(
+            "visibility",
+            "Baja visibilidad",
+            &|i| h.visibility[i] < 1000.0,
+            &|i| h.visibility[i],
+            true,
+            &|v| {
+                format!(
+                    "Niebla: se ve a menos de {} m. Maneja con precaución.",
+                    ((v / 50.0).round() * 50.0).max(50.0)
+                )
+            },
+        ),
+        r.rule(
+            "rain",
+            "Precipitación fuerte",
+            &|i| h.precipitation[i] >= 10.0,
+            &|i| h.precipitation[i],
+            false,
+            &|v| {
+                format!(
+                    "Hasta {} mm en una hora; posibles encharcamientos.",
+                    v.round()
+                )
+            },
+        ),
+        r.rule(
+            "dew",
+            "Bochorno opresivo",
+            &|i| h.dew_point[i] >= 24.0,
+            &|i| h.dew_point[i],
+            false,
+            &|v| {
+                format!(
+                    "Punto de rocío de hasta {}°C: hidrátate y evita esfuerzos.",
+                    v.round()
+                )
+            },
+        ),
+        r.rule(
+            "humidity",
+            "Humedad muy alta",
+            &|i| h.humidity[i] > 80,
+            &|i| h.humidity[i] as f64,
+            false,
+            &|v| {
+                format!(
+                    "Hasta {} %. Puede sentirse bochorno y formarse niebla.",
+                    v.round()
+                )
+            },
+        ),
+        air,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
 // Saffir-Simpson class from maximum sustained wind (km/h).
 pub fn cyclone_class(wind_kmh: f64) -> String {
     if wind_kmh < 63.0 {
@@ -561,6 +704,48 @@ mod tests {
                 .map(|x| x.title)
                 .collect::<Vec<_>>(),
             ["Helada"]
+        );
+    }
+
+    #[test]
+    fn health_alerts_match_the_web() {
+        let n = 4;
+        let h = Hourly {
+            time: ["10", "11", "12", "13"]
+                .iter()
+                .map(|x| format!("2026-07-01T{x}:00"))
+                .collect(),
+            temperature: vec![25.0; n],
+            apparent_temperature: vec![25.0; n],
+            precipitation: vec![0.0, 12.0, 3.0, 0.0],
+            weather_code: vec![0; n],
+            wind_gusts: vec![10.0; n],
+            uv_index: vec![5.0, 9.0, 10.4, 7.0],
+            wind_speed: vec![10.0, 10.0, 10.0, 55.0],
+            visibility: vec![20000.0, 800.0, 420.0, 20000.0],
+            dew_point: vec![18.0; n],
+            humidity: vec![70; n],
+            ..Hourly::default()
+        };
+        let a = health_alerts(&h, 0, Some(160), 24);
+        let got: Vec<(&str, &str)> = a.iter().map(|x| (x.kind, x.at.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("uv", "2026-07-01T11:00"),
+                ("wind", "2026-07-01T13:00"),
+                ("visibility", "2026-07-01T11:00"),
+                ("rain", "2026-07-01T11:00"),
+                ("air", "2026-07-01T10:00")
+            ]
+        );
+        assert!(a[0].detail.contains("Hasta 10."));
+        assert!(a[2].detail.contains("menos de 400 m"));
+        assert!(a[4].detail.starts_with("ICA 160, dañino."));
+        assert!(
+            !health_alerts(&h, 0, Some(90), 24)
+                .iter()
+                .any(|x| x.kind == "air")
         );
     }
 

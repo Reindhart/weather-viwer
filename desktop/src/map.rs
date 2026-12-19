@@ -208,7 +208,10 @@ impl Tiles {
         }
         let mut needed_raster = HashSet::new();
         for r in rasters {
-            for (id, _) in views.iter().flat_map(|v| v.tiles(v.vector_z().min(r.max_z))) {
+            for (id, _) in views
+                .iter()
+                .flat_map(|v| v.tiles(v.vector_z().min(r.max_z)))
+            {
                 let url = id.url(&r.template);
                 if !self.raster.contains_key(&url) {
                     if r.limited && budget == 0 {

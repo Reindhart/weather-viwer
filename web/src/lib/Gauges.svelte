@@ -2,6 +2,8 @@
 	// Six gauge tiles (UV, humidity, feels-like, wind, sun, pressure), same scales as mobile's Gauges.kt.
 	import type { Snippet } from 'svelte';
 	import { feelsNote, pressureTrend, uvLabel, windName } from './weather.ts';
+	import InfoButton from './InfoButton.svelte';
+	import type { TopicId } from './glossary';
 
 	type GaugeData = {
 		uv: number;
@@ -78,9 +80,20 @@
 	};
 </script>
 
-{#snippet tile(title: string, value: string, caption: string, label: string, art: Snippet)}
+{#snippet tile(
+	title: string,
+	value: string,
+	caption: string,
+	label: string,
+	art: Snippet,
+	topic: TopicId,
+	reading: number | null
+)}
 	<figure class="card flex flex-col items-center gap-1 text-center" aria-label={label}>
-		<figcaption class="w-full text-left text-sm text-fg/70">{title}</figcaption>
+		<figcaption class="flex w-full items-center justify-between gap-2 text-left text-sm text-fg/70">
+			<span class="truncate">{title}</span>
+			<InfoButton {topic} value={reading} />
+		</figcaption>
 		<svg viewBox="0 0 {W} {H}" class="mt-1 h-18 w-full overflow-visible" aria-hidden="true">
 			{@render art()}
 		</svg>
@@ -212,41 +225,53 @@
 		g.uv.toFixed(0),
 		uvLabel(g.uv),
 		`Índice UV ${g.uv.toFixed(0)}, ${uvLabel(g.uv)}`,
-		uvArt
+		uvArt,
+		'uv',
+		g.uv
 	)}
 	{@render tile(
 		'Humedad',
 		`${g.humidity} %`,
 		`Punto de rocío ${Math.round(g.dew)}°`,
 		`Humedad ${g.humidity} por ciento`,
-		humidityArt
+		humidityArt,
+		'humidity',
+		g.humidity
 	)}
 	{@render tile(
 		'Sensación real',
 		`${Math.round(g.feels)}°`,
 		note,
 		`Sensación térmica ${Math.round(g.feels)}°, ${note}`,
-		feelsArt
+		feelsArt,
+		'feels',
+		g.feels
 	)}
 	{@render tile(
 		windName(g.windDeg),
 		`${Math.round(g.windKmh)} km/h`,
 		`Rachas ${Math.round(g.gustsKmh)} km/h`,
 		`Viento del ${windName(g.windDeg)}, ${Math.round(g.windKmh)} km/h`,
-		windArt
+		windArt,
+		'wind',
+		g.windKmh
 	)}
 	{@render tile(
 		daytime ? 'Atardecer' : 'Amanecer',
 		daytime ? g.sunset : g.sunrise,
 		`${g.sunrise} – ${g.sunset}`,
 		`${daytime ? 'Atardecer' : 'Amanecer'} a las ${daytime ? g.sunset : g.sunrise}`,
-		sunArt
+		sunArt,
+		'sun',
+		null
 	)}
 	{@render tile(
 		'Presión',
 		g.pressure.toFixed(0),
 		trend ? `${trend} · hPa` : 'hPa',
 		`Presión ${g.pressure.toFixed(0)} hPa${trend ? `, ${trend.toLowerCase()}` : ''}`,
-		pressureArt
+		pressureArt,
+		'pressure',
+		g.pressure
 	)}
 </div>

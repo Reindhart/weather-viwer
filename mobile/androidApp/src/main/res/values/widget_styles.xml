@@ -82,4 +82,17 @@
     <style name="DayRowMin" parent="DayRowMax">
         <item name="android:textColor">@color/sky_muted</item>
     </style>
+    <!-- "Indicadores" widget cells (cell_indicator and the picker's samples). -->
+    <style name="IndicatorCell">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="IndicatorValue" parent="CellValue">
+        <item name="android:textSize">17sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
 </resources>

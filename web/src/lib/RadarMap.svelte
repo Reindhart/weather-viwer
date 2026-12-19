@@ -6,7 +6,7 @@
 	// (404 in production: vector tiles, i.e. streets and labels, stop rendering). `?url` makes Vite emit it.
 	import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 	maplibregl.setWorkerUrl(workerUrl);
-	import { Lock, Pause, Play } from '@lucide/svelte';
+	import { LocateFixed, Lock, Pause, Play } from '@lucide/svelte';
 	import MapLegend from './MapLegend.svelte';
 	import { RAIN_LEVELS } from './legend';
 	import { API_BASE, api } from './api';
@@ -44,6 +44,7 @@
 
 	let container: HTMLDivElement;
 	let map = $state<maplibregl.Map>();
+	let marker: maplibregl.Marker | undefined;
 	let styleReady = $state(0); // bumps on every (re)loaded style so effects re-apply
 	let frames = $state<{ time: number; path: string }[]>([]);
 	let host = '';
@@ -151,7 +152,7 @@
 			minZoom: 2,
 			attributionControl: { compact: true }
 		});
-		new maplibregl.Marker({ color: '#f59e0b' }).setLngLat([lon, lat]).addTo(m);
+		marker = new maplibregl.Marker({ color: '#f59e0b' }).setLngLat([lon, lat]).addTo(m);
 		// Compact attribution opens expanded by default and covers the legend on phones; start collapsed.
 		m.once('load', () =>
 			container
@@ -219,6 +220,12 @@
 		});
 	});
 
+	// Back to the user's location, close enough to see streets (radar tiles overzoom past 7).
+	function recenter() {
+		marker?.setLngLat([lon, lat]);
+		map?.flyTo({ center: [lon, lat], zoom: 9, essential: true });
+	}
+
 	function goLive() {
 		mode = 'live';
 		playing = false;
@@ -276,6 +283,16 @@
 				</button>
 			{/each}
 		</div>
+
+		<button
+			type="button"
+			class="absolute right-2 bottom-10 grid size-10 place-items-center rounded-full bg-surface/85 text-fg shadow backdrop-blur transition hover:bg-surface focus-visible:outline-2 focus-visible:outline-sky-500"
+			onclick={recenter}
+			aria-label="Centrar en mi ubicación"
+			title="Centrar en mi ubicación"
+		>
+			<LocateFixed size={20} />
+		</button>
 
 		<MapLegend radar={active.radar} owm={owmActive} />
 	</div>

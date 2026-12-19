@@ -24,3 +24,7 @@ fun loadCoords(): Coords? = loadText("coords")?.split(';', limit = 3)?.let { p -
     val lon = p.getOrNull(1)?.toDoubleOrNull()
     if (lat == null || lon == null) null else Coords(lat, lon, p.getOrElse(2) { "" })
 }
+
+// System notifications (Android: NotificationManager; iOS: not yet). Asking is a no-op once granted.
+expect fun requestNotifications(onGranted: () -> Unit = {})
+expect fun postNotification(key: String, text: String)

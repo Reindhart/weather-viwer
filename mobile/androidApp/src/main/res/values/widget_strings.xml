@@ -29,4 +29,6 @@
     <string name="widget_glacier_hours_desc">El glaciar con el clima actual y las próximas horas.</string>
     <string name="widget_radar">Radar</string>
     <string name="widget_radar_desc">Radar de lluvia con reproducción y zoom.</string>
+    <string name="widget_indicators">Indicadores</string>
+    <string name="widget_indicators_desc">Los indicadores que elijas: UV, humedad, viento, calidad del aire y más.</string>
 </resources>

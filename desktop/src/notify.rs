@@ -1,5 +1,5 @@
 //! System notifications with the web's rules (web/src/lib/notify.ts): each key shows at most once per ttl,
-//! remembered on disk so a restart doesn't repeat them. Windows toasts; other systems only log for now.
+//! remembered on disk so a restart doesn't repeat them. Windows toasts, notify-send on Linux, osascript on macOS.
 
 use crate::location::config_file;
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,7 @@ pub struct Settings {
     pub km: u32, // 10, 25 or 50 (what /api/nearby accepts)
     pub extreme: bool,
     pub storms: bool,
+    pub health: [bool; 7], // one per weather::HEALTH_IDS
 }
 
 // Unlike the web (all off until the browser grants permission), a desktop app may notify from the start.
@@ -28,6 +29,7 @@ impl Default for Settings {
             km: 25,
             extreme: true,
             storms: true,
+            health: [false; 7], // opt-in: some (humidity) fire almost daily in humid places
         }
     }
 }
@@ -47,7 +49,9 @@ fn read() -> Stored {
 }
 
 fn write(s: &Stored) {
-    let Some(path) = config_file("notify.json") else { return };
+    let Some(path) = config_file("notify.json") else {
+        return;
+    };
     let result = std::fs::create_dir_all(path.parent().unwrap())
         .and_then(|_| std::fs::write(&path, serde_json::to_vec(s).unwrap()));
     if let Err(e) = result {
@@ -173,11 +177,40 @@ fn register() {
     }
 }
 
-// shortcut: Linux/macOS have no notifier yet (notify-rust would cover both); the text goes to stderr.
-#[cfg(not(windows))]
+// The system's own notifier, through the tool every desktop ships: no D-Bus or Cocoa bindings to carry.
+// shortcut: clicking the notification doesn't open the window here (Windows does); switch to notify-rust if that's wanted.
+#[cfg(target_os = "linux")]
+fn show(title: &str, body: &str) -> Result<(), String> {
+    // freedesktop notifications (GNOME, KDE, XFCE…), via libnotify's notify-send.
+    run(std::process::Command::new("notify-send").args([
+        "--app-name=Weather Viwer",
+        "--icon=weather-few-clouds",
+        title,
+        body,
+    ]))
+}
+
+#[cfg(target_os = "macos")]
+fn show(title: &str, body: &str) -> Result<(), String> {
+    // AppleScript string literal: escape backslashes and quotes.
+    let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let script = format!("display notification {} with title {}", q(body), q(title));
+    run(std::process::Command::new("osascript").args(["-e", &script]))
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn show(title: &str, body: &str) -> Result<(), String> {
     eprintln!("{title}: {body}");
     Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run(cmd: &mut std::process::Command) -> Result<(), String> {
+    match cmd.status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{:?} terminó con {s}", cmd.get_program())),
+        Err(e) => Err(format!("{:?}: {e}", cmd.get_program())),
+    }
 }
 
 #[cfg(test)]

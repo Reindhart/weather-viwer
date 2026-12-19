@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,13 +75,13 @@ fun GaugeGrid(g: GaugeData, s: Settings) {
     val measurer = rememberTextMeasurer()
     val tiles: List<@Composable (Modifier) -> Unit> = listOf(
         { m ->
-            Gauge(m, "Índice UV", g.uv.f0(), uvLabel(g.uv), "Índice UV ${g.uv.f0()}, ${uvLabel(g.uv)}") {
+            Gauge(m, "Índice UV", g.uv.f0(), uvLabel(g.uv), "Índice UV ${g.uv.f0()}, ${uvLabel(g.uv)}", "uv", g.uv) {
                 bands(listOf(3f / 12 to Color(0xFF4ADE80), 6f / 12 to Color(0xFFFACC15), 8f / 12 to Color(0xFFFB923C), 11f / 12 to Color(0xFFF87171), 1f to Color(0xFFC084FC)))
                 marker((g.uv / 12).toFloat(), p.fg)
             }
         },
         { m ->
-            Gauge(m, "Humedad", "${g.humidity} %", "Punto de rocío ${s.deg(g.dewPointC)}", "Humedad ${g.humidity} por ciento") {
+            Gauge(m, "Humedad", "${g.humidity} %", "Punto de rocío ${s.deg(g.dewPointC)}", "Humedad ${g.humidity} por ciento", "humidity", g.humidity.toDouble()) {
                 bands(listOf(1f to p.fg.copy(alpha = 0.12f)))
                 bands(listOf(g.humidity / 100f to Color(0xFF38BDF8)))
             }
@@ -91,21 +93,21 @@ fun GaugeGrid(g: GaugeData, s: Settings) {
                 diff >= 2 -> "Se siente más cálido"
                 else -> "Igual que la real"
             }
-            Gauge(m, "Sensación real", s.deg(g.feelsC), note, "Sensación térmica ${s.deg(g.feelsC)}, $note") {
+            Gauge(m, "Sensación real", s.deg(g.feelsC), note, "Sensación térmica ${s.deg(g.feelsC)}, $note", "feels", g.feelsC) {
                 // -10 °C to 45 °C: cold blue below 10 °C, comfortable green, hot red above 30 °C.
                 bands(listOf(20f / 55 to Color(0xFF60A5FA), 40f / 55 to Color(0xFF4ADE80), 1f to Color(0xFFF87171)))
                 needle(((g.feelsC + 10) / 55).toFloat(), p.fg)
             }
         },
         { m ->
-            Gauge(m, windName(g.windDeg), s.windText(g.windKmh), "Rachas ${s.windText(g.gustsKmh)}", "Viento del ${windName(g.windDeg)}, ${s.windText(g.windKmh)}") {
+            Gauge(m, windName(g.windDeg), s.windText(g.windKmh), "Rachas ${s.windText(g.gustsKmh)}", "Viento del ${windName(g.windDeg)}, ${s.windText(g.windKmh)}", "wind", g.windKmh) {
                 compass(g.windDeg, p.fg, p.muted, p.max, measurer)
             }
         },
         { m ->
             val title = if (daytime) "Atardecer" else "Amanecer"
             val time = (if (daytime) g.sunset else g.sunrise) ?: "—"
-            Gauge(m, title, time, "${g.sunrise ?: "—"} – ${g.sunset ?: "—"}", "$title a las $time") {
+            Gauge(m, title, time, "${g.sunrise ?: "—"} – ${g.sunset ?: "—"}", "$title a las $time", "sun", null) {
                 sunArc(if (daytime) (g.nowMin - rise!!).toFloat() / (set!! - rise) else null, p.fg, p.sun)
             }
         },
@@ -116,7 +118,7 @@ fun GaugeGrid(g: GaugeData, s: Settings) {
                 trend < -1 -> "Bajando · ${s.pressure.label}"
                 else -> "Estable · ${s.pressure.label}"
             }
-            Gauge(m, "Presión", s.pressureValue(g.pressureHpa), word, "Presión ${s.pressureText(g.pressureHpa)}") {
+            Gauge(m, "Presión", s.pressureValue(g.pressureHpa), word, "Presión ${s.pressureText(g.pressureHpa)}", "pressure", g.pressureHpa) {
                 bands(listOf(1f to p.fg.copy(alpha = 0.12f)))
                 marker(((g.pressureHpa - 970) / 80).toFloat(), Color(0xFF818CF8))
             }
@@ -130,14 +132,18 @@ fun GaugeGrid(g: GaugeData, s: Settings) {
 }
 
 @Composable
-private fun Gauge(modifier: Modifier, title: String, value: String, caption: String, a11y: String, draw: DrawScope.() -> Unit) {
+private fun Gauge(modifier: Modifier, title: String, value: String, caption: String, a11y: String, topic: String, reading: Double?, draw: DrawScope.() -> Unit) {
     val p = LocalPalette.current
     val shape = RoundedCornerShape(20.dp)
     Column(
         modifier.clip(shape).background(p.card).border(1.dp, p.faint, shape).padding(14.dp).semantics(mergeDescendants = true) { contentDescription = a11y },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, style = MaterialTheme.typography.labelLarge, color = p.muted, modifier = Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = p.muted, maxLines = 1, modifier = Modifier.weight(1f))
+            // Overflows the 20 dp row so the title line keeps its height.
+            InfoButton(topic, reading, Modifier.wrapContentSize(unbounded = true).offset(x = 8.dp))
+        }
         Canvas(Modifier.fillMaxWidth().height(72.dp).padding(top = 8.dp), onDraw = draw)
         Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
         Text(caption, style = MaterialTheme.typography.bodySmall, color = p.muted, textAlign = TextAlign.Center, maxLines = 1)

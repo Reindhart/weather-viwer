@@ -15,6 +15,8 @@ export default defineConfig(
 	svelte.configs.recommended,
 	prettier,
 	svelte.configs.prettier,
+	// Worker scope, kept out of tsconfig (SvelteKit types it on its own), so typed linting can't see it.
+	{ ignores: ['src/service-worker.ts'] },
 	{
 		languageOptions: {
 			parserOptions: { projectService: true },

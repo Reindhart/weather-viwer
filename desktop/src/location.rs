@@ -22,12 +22,15 @@ pub fn config_file(name: &str) -> Option<PathBuf> {
 
 /// The place picked in the search, if any (otherwise the app follows the OS location).
 pub fn load_saved() -> Option<Place> {
-    let place: Place = serde_json::from_slice(&std::fs::read(config_file("location.json")?).ok()?).ok()?;
+    let place: Place =
+        serde_json::from_slice(&std::fs::read(config_file("location.json")?).ok()?).ok()?;
     ((-90.0..=90.0).contains(&place.lat) && (-180.0..=180.0).contains(&place.lon)).then_some(place)
 }
 
 pub fn save(place: Option<&Place>) {
-    let Some(path) = config_file("location.json") else { return };
+    let Some(path) = config_file("location.json") else {
+        return;
+    };
     let result = match place {
         Some(p) => std::fs::create_dir_all(path.parent().unwrap())
             .and_then(|_| std::fs::write(&path, serde_json::to_vec(p).unwrap())),

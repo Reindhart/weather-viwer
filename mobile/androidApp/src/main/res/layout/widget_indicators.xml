@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 4×2 "Indicadores": place, a button to pick them, and up to six readings in two rows. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    style="@style/SkyRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:paddingStart="14dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <TextView
+            android:id="@+id/place"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Guadalajara"
+            android:textColor="@color/sky_fg"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+        <!-- 40 dp touch target around a 20 dp icon. -->
+        <ImageView
+            android:id="@+id/edit"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:contentDescription="Elegir indicadores"
+            android:padding="10dp"
+            android:src="@drawable/ic_w_sliders" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/row1"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <!-- Sample cells for the launcher's picker; the code replaces them. -->
+            <LinearLayout style="@style/IndicatorCell">
+                <TextView style="@style/CellLabel" android:text="Índice UV" />
+                <TextView style="@style/IndicatorValue" android:text="7" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+                    <ImageView android:layout_width="8dp" android:layout_height="8dp" android:layout_marginEnd="4dp" android:src="@drawable/widget_dot" android:tint="#FB923C" />
+                    <TextView style="@style/CellLabel" android:text="Alto" />
+                </LinearLayout>
+            </LinearLayout>            <LinearLayout style="@style/IndicatorCell">
+                <TextView style="@style/CellLabel" android:text="Humedad" />
+                <TextView style="@style/IndicatorValue" android:text="48 %" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+                    <TextView style="@style/CellLabel" android:text="Cómodo" />
+                </LinearLayout>
+            </LinearLayout>            <LinearLayout style="@style/IndicatorCell">
+                <TextView style="@style/CellLabel" android:text="Sensación" />
+                <TextView style="@style/IndicatorValue" android:text="26°" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+                    <ImageView android:layout_width="8dp" android:layout_height="8dp" android:layout_marginEnd="4dp" android:src="@drawable/widget_dot" android:tint="#4ADE80" />
+                    <TextView style="@style/CellLabel" android:text="Agradable" />
+                </LinearLayout>
+            </LinearLayout>    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/row2"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+            <LinearLayout style="@style/IndicatorCell">
+                <TextView style="@style/CellLabel" android:text="Viento" />
+                <TextView style="@style/IndicatorValue" android:text="12 km/h" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+                    <TextView style="@style/CellLabel" android:text="Moderado" />
+                </LinearLayout>
+            </LinearLayout>            <LinearLayout style="@style/IndicatorCell">
+                <TextView style="@style/CellLabel" android:text="Precipitación" />
+                <TextView style="@style/IndicatorValue" android:text="0 mm" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+                    <TextView style="@style/CellLabel" android:text="Llovizna o nada" />
+                </LinearLayout>
+            </LinearLayout>            <LinearLayout style="@style/IndicatorCell">
+                <TextView style="@style/CellLabel" android:text="Calidad del aire" />
+                <TextView style="@style/IndicatorValue" android:text="ICA 42" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+                    <ImageView android:layout_width="8dp" android:layout_height="8dp" android:layout_marginEnd="4dp" android:src="@drawable/widget_dot" android:tint="#4ADE80" />
+                    <TextView style="@style/CellLabel" android:text="Bueno" />
+                </LinearLayout>
+            </LinearLayout>    </LinearLayout>
+</LinearLayout>

@@ -149,11 +149,9 @@ export const ALERT_ICONS: Record<string, string> = {
 	cyclone: 'hurricane'
 };
 
-// Extreme-weather thresholds over the next `hours` of forecast, starting at index `start`.
-// Each rule reports its first hour and its worst value. Derived from the model, not an official warning.
-export function extremeAlerts(h: Hourly, start: number, hours = 24): ExtremeAlert[] {
-	const idx = [...Array(hours).keys()].map((k) => start + k).filter((i) => i < h.time.length);
-	const rule = (
+// A threshold rule over the hours `idx`: reports its first hour and its worst value, or nothing.
+function rulesOver(time: string[], idx: number[]) {
+	return (
 		id: string,
 		title: string,
 		hit: (i: number) => boolean,
@@ -163,7 +161,7 @@ export function extremeAlerts(h: Hourly, start: number, hours = 24): ExtremeAler
 	): ExtremeAlert[] => {
 		const hits = idx.filter(hit);
 		if (!hits.length) return [];
-		const at = h.time[hits[0]];
+		const at = time[hits[0]];
 		return [
 			{
 				kind: id,
@@ -174,6 +172,14 @@ export function extremeAlerts(h: Hourly, start: number, hours = 24): ExtremeAler
 			}
 		];
 	};
+}
+const nextHours = (h: { time: string[] }, start: number, hours: number) =>
+	[...Array(hours).keys()].map((k) => start + k).filter((i) => i < h.time.length);
+
+// Extreme-weather thresholds over the next `hours` of forecast, starting at index `start`.
+// Each rule reports its first hour and its worst value. Derived from the model, not an official warning.
+export function extremeAlerts(h: Hourly, start: number, hours = 24): ExtremeAlert[] {
+	const rule = rulesOver(h.time, nextHours(h, start, hours));
 	const code = (i: number) => h.weather_code[i];
 	const hail = rule(
 		'hail',
@@ -230,6 +236,104 @@ export function extremeAlerts(h: Hourly, start: number, hours = 24): ExtremeAler
 			(i) => h.uv_index[i]
 		)
 	];
+}
+
+// Health indicators the user can be warned about, one switch each (same order and ids in every port).
+export const HEALTH_IDS = ['uv', 'wind', 'visibility', 'rain', 'dew', 'humidity', 'air'] as const;
+export type HealthId = (typeof HEALTH_IDS)[number];
+// Settings switch for each: [title, when it fires].
+export const HEALTH_LABELS: Record<HealthId, [string, string]> = {
+	uv: ['Índice UV muy alto', 'UV de 8 o más: la piel sin protección se quema en minutos.'],
+	wind: ['Viento muy fuerte', 'Viento sostenido de 50 km/h o más.'],
+	visibility: ['Baja visibilidad', 'Niebla con menos de 1 km de visibilidad.'],
+	rain: ['Precipitación fuerte', '10 mm o más de lluvia en una hora.'],
+	dew: ['Bochorno opresivo', 'Punto de rocío de 24 °C o más.'],
+	humidity: ['Humedad muy alta', 'Más de 80 % de humedad relativa.'],
+	air: ['Mala calidad del aire', 'Índice de calidad del aire mayor a 100.']
+};
+export type HealthHourly = Hourly & {
+	wind_speed_10m: number[];
+	visibility: number[]; // m
+	dew_point_2m: number[];
+	relative_humidity_2m: number[];
+};
+
+// Unhealthy ranges over the next `hours`, on the glossary's bands: UV "Muy alto", wind "Muy fuerte",
+// visibility "Niebla", rain "Fuerte", dew point "Opresivo", humidity "Muy húmedo", air from "Dañino para
+// grupos sensibles" (current value only: the backend has no air forecast).
+export function healthAlerts(
+	h: HealthHourly,
+	start: number,
+	aqi: number | null,
+	hours = 24
+): ExtremeAlert[] {
+	const rule = rulesOver(h.time, nextHours(h, start, hours));
+	const byId: Record<HealthId, () => ExtremeAlert[]> = {
+		uv: () =>
+			rule(
+				'uv',
+				'Índice UV muy alto',
+				(i) => h.uv_index[i] >= 8,
+				(v) => `Hasta ${Math.round(v)}. Usa protector solar y evita el sol de 11 a 16 h.`,
+				(i) => h.uv_index[i]
+			),
+		wind: () =>
+			rule(
+				'wind',
+				'Viento muy fuerte',
+				(i) => h.wind_speed_10m[i] >= 50,
+				(v) => `Viento sostenido de hasta ${Math.round(v)} km/h.`,
+				(i) => h.wind_speed_10m[i]
+			),
+		visibility: () =>
+			rule(
+				'visibility',
+				'Baja visibilidad',
+				(i) => h.visibility[i] < 1000,
+				(v) =>
+					`Niebla: se ve a menos de ${Math.max(50, Math.round(v / 50) * 50)} m. Maneja con precaución.`,
+				(i) => h.visibility[i],
+				Math.min
+			),
+		rain: () =>
+			rule(
+				'rain',
+				'Precipitación fuerte',
+				(i) => h.precipitation[i] >= 10,
+				(v) => `Hasta ${Math.round(v)} mm en una hora; posibles encharcamientos.`,
+				(i) => h.precipitation[i]
+			),
+		dew: () =>
+			rule(
+				'dew',
+				'Bochorno opresivo',
+				(i) => h.dew_point_2m[i] >= 24,
+				(v) => `Punto de rocío de hasta ${Math.round(v)}°C: hidrátate y evita esfuerzos.`,
+				(i) => h.dew_point_2m[i]
+			),
+		humidity: () =>
+			rule(
+				'humidity',
+				'Humedad muy alta',
+				(i) => h.relative_humidity_2m[i] > 80,
+				(v) => `Hasta ${Math.round(v)} %. Puede sentirse bochorno y formarse niebla.`,
+				(i) => h.relative_humidity_2m[i]
+			),
+		air: () => {
+			if (aqi == null || aqi <= 100) return [];
+			const at = h.time[start];
+			return [
+				{
+					kind: 'air',
+					id: `air@${at.slice(0, 10)}`,
+					title: 'Mala calidad del aire',
+					detail: `ICA ${Math.round(aqi)}, ${aqiLevel(aqi).label.toLowerCase()}. Reduce la actividad al aire libre, sobre todo si eres sensible.`,
+					at
+				}
+			];
+		}
+	};
+	return HEALTH_IDS.flatMap((id) => byId[id]());
 }
 
 // Saffir-Simpson class from maximum sustained wind (km/h).

@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -86,7 +89,12 @@ val LocalScreenWidth = staticCompositionLocalOf { 360.dp }
 
 enum class ThemeMode(val label: String) { Auto("automático"), Light("claro"), Dark("oscuro") }
 
-data class NotifySettings(val startEnd: Boolean = false, val radius: Boolean = false, val km: Int = 25, val extreme: Boolean = false, val storms: Boolean = false)
+data class NotifySettings(
+    val startEnd: Boolean = false, val radius: Boolean = false, val km: Int = 25, val extreme: Boolean = false, val storms: Boolean = false,
+    val health: Set<String> = emptySet(), // HEALTH_IDS switched on
+) {
+    val any get() = startEnd || radius || extreme || storms || health.isNotEmpty()
+}
 
 private const val REFRESH_MS = 10 * 60_000L
 
@@ -164,7 +172,7 @@ fun AppContent(
                 contentColor = p.fg,
                 topBar = {
                     Header(
-                        forecast, place, settings, notify.let { it.startEnd || it.radius || it.extreme || it.storms },
+                        forecast, place, settings, notify.any,
                         onTheme = { onSettings(settings.copy(theme = ThemeMode.entries[(mode.ordinal + 1) % 3])) },
                         onSettings = { showSettings = true },
                     )
@@ -260,6 +268,7 @@ private fun Card(
     modifier: Modifier = Modifier,
     title: String? = null,
     tint: Color? = null,
+    info: Pair<String, Double?>? = null, // glossary topic and reading for an "i" next to the title
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val p = LocalPalette.current
@@ -268,8 +277,9 @@ private fun Card(
         modifier.fillMaxWidth().clip(shape).background(tint ?: p.card)
             .border(1.dp, if (tint != null) tint.copy(alpha = 0.5f) else p.faint, shape).padding(16.dp),
     ) {
-        if (title != null) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 10.dp).semantics { heading() })
+        if (title != null) Row(Modifier.padding(bottom = 10.dp).height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
+            info?.let { (topic, value) -> InfoButton(topic, value, Modifier.wrapContentSize(unbounded = true).offset(x = 8.dp)) }
         }
         content()
     }
@@ -417,10 +427,10 @@ private fun LazyListScope.now(f: Forecast, storms: List<Storm>, st: Settings, on
     item("conditions") {
         Card(title = "Más condiciones") {
             val rows = listOf(
-                Triple("cloudy", "Nubosidad", "${cur.cloudCover}%"),
-                Triple("eye", "Visibilidad", "${(cur.visibility / 1000).f0()} km"),
-                Triple("raindrop", "Precipitación", "${cur.precipitation} mm"),
-                Triple("thermometer-colder", "Punto de rocío", st.deg(cur.dewPoint)),
+                Cond("cloudy", "Nubosidad", "${cur.cloudCover}%", "clouds", cur.cloudCover.toDouble()),
+                Cond("eye", "Visibilidad", "${(cur.visibility / 1000).f0()} km", "visibility", cur.visibility / 1000),
+                Cond("raindrop", "Precipitación", "${cur.precipitation} mm", "precipitation", cur.precipitation),
+                Cond("thermometer-colder", "Punto de rocío", st.deg(cur.dewPoint), "dew", cur.dewPoint),
             )
             // Two columns need ~280 dp of card, or values like "6 Moderado" break mid-word; narrow phones get one.
             val cols = if (LocalScreenWidth.current < 344.dp) 1 else 2
@@ -428,7 +438,7 @@ private fun LazyListScope.now(f: Forecast, storms: List<Storm>, st: Settings, on
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 rows.chunked(cols).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        pair.forEach { (icon, label, value) -> Condition(icon, label, value, Modifier.weight(1f)) }
+                        pair.forEach { Condition(it, Modifier.weight(1f)) }
                     }
                 }
             }
@@ -439,7 +449,7 @@ private fun LazyListScope.now(f: Forecast, storms: List<Storm>, st: Settings, on
     f.air?.let { aq ->
         item("aqi") {
             val lvl = aqiLevel(aq.usAqi)
-            Card(title = "Calidad del aire") {
+            Card(title = "Calidad del aire", info = "aqi" to aq.usAqi.toDouble()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
                     AqiRing(aq.usAqi, lvl)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -457,26 +467,24 @@ private fun LazyListScope.now(f: Forecast, storms: List<Storm>, st: Settings, on
     }
 }
 
-// "2026-12-16T18:00" → "ahora" / "hoy 18:00" / "mañana 18:00", relative to the forecast's current time.
-private fun whenLabel(at: String, now: String) = when {
-    at.take(13) == now.take(13) -> "ahora"
-    at.take(10) == now.take(10) -> "hoy ${at.drop(11)}"
-    else -> "mañana ${at.drop(11)}"
-}
+
+// One "Más condiciones" item; `topic`/`reading` feed its "i" sheet (reading in metric units).
+private class Cond(val icon: String, val label: String, val value: String, val topic: String, val reading: Double)
 
 @Composable
-private fun Condition(icon: String, label: String, value: String, modifier: Modifier) {
+private fun Condition(c: Cond, modifier: Modifier) {
     val p = LocalPalette.current
     Row(modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(44.dp).clip(CircleShape).background(p.fg.copy(alpha = 0.05f)), contentAlignment = Alignment.Center) {
-            if (icon == "eye") Icon(Lucide.Eye, null, Modifier.size(22.dp), tint = Color(0xFF0EA5E9))
-            else WeatherIcon(icon, null, Modifier.size(36.dp))
+            if (c.icon == "eye") Icon(Lucide.Eye, null, Modifier.size(22.dp), tint = Color(0xFF0EA5E9))
+            else WeatherIcon(c.icon, null, Modifier.size(36.dp))
         }
         Spacer(Modifier.width(10.dp))
-        Column {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = p.muted)
-            Text(value, fontWeight = FontWeight.Medium)
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(c.label, style = MaterialTheme.typography.labelSmall, color = p.muted)
+            Text(c.value, fontWeight = FontWeight.Medium)
         }
+        InfoButton(c.topic, c.reading)
     }
 }
 
@@ -660,7 +668,11 @@ private fun shortDate(iso: String): String {
 private fun SettingsSheet(st: Settings, onSettings: (Settings) -> Unit, onDismiss: () -> Unit) {
     val p = LocalPalette.current
     val s = st.notify
-    fun onChange(n: NotifySettings) = onSettings(st.copy(notify = n))
+    fun onChange(n: NotifySettings) {
+        // The first switch turned on asks for the system permission (Android 13+); the rest just save.
+        if (n.any && !s.any) requestNotifications()
+        onSettings(st.copy(notify = n))
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Text("Ajustes", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
@@ -691,6 +703,15 @@ private fun SettingsSheet(st: Settings, onSettings: (Settings) -> Unit, onDismis
                 s.extreme,
             ) { onChange(s.copy(extreme = it)) }
             ToggleRow("Ciclones tropicales", "Depresiones, tormentas tropicales y huracanes activos a menos de 1000 km.", s.storms) { onChange(s.copy(storms = it)) }
+            Section("Salud")
+            HEALTH_IDS.forEach { id ->
+                val (title, desc) = HEALTH_LABELS.getValue(id)
+                ToggleRow(title, desc, id in s.health) { on -> onChange(s.copy(health = if (on) s.health + id else s.health - id)) }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Se revisa cada 15 min, también con la app cerrada.", style = MaterialTheme.typography.bodySmall, color = p.muted, modifier = Modifier.weight(1f))
+                TextButton(onClick = { requestNotifications { postNotification("test", "Así se verán los avisos del clima.") } }) { Text("Probar") }
+            }
             Text(
                 "No son avisos oficiales; consulta siempre a Protección Civil y al Servicio Meteorológico Nacional.",
                 style = MaterialTheme.typography.bodySmall, color = p.muted, modifier = Modifier.padding(top = 4.dp),

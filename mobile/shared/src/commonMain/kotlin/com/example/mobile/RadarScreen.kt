@@ -76,6 +76,7 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
     var owmOn by remember { mutableStateOf(emptySet<String>()) }
     var owmDown by remember { mutableStateOf(false) }
     var showLegend by remember { mutableStateOf(false) }
+    var recenter by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { owmDown = !owmAvailable(http) }
     val last = (data?.frames?.size ?: 1) - 1
     val live = !playing && current == last
@@ -106,7 +107,7 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp))) {
             RadarMap(
                 lat, lon,
-                RadarState(dark, data?.host.orEmpty(), frames, current.coerceIn(0, last.coerceAtLeast(0)), radarOn, satelliteOn, if (owmDown) emptySet() else owmOn),
+                RadarState(dark, data?.host.orEmpty(), frames, current.coerceIn(0, last.coerceAtLeast(0)), radarOn, satelliteOn, if (owmDown) emptySet() else owmOn, recenter),
                 Modifier.matchParentSize(),
             )
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -121,6 +122,13 @@ fun RadarScreen(lat: Double, lon: Double, dark: Boolean, modifier: Modifier = Mo
             val activeScales = OWM_SCALES.filter { it.id in owmOn && !owmDown }
             if (radarOn || activeScales.isNotEmpty()) {
                 CompactLegend(radarOn, activeScales, Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 36.dp)) { showLegend = true }
+            }
+            FilledIconButton(
+                onClick = { recenter++ },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = p.gradient.last().copy(alpha = 0.92f), contentColor = p.fg),
+            ) {
+                Icon(Lucide.LocateFixed, "Centrar en mi ubicación", Modifier.size(22.dp))
             }
             if (failed) {
                 Text(

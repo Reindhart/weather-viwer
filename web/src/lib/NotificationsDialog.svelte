@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { X } from '@lucide/svelte';
 	import { ensurePermission, saveSettings, send, type NotifySettings } from './notify';
+	import { HEALTH_IDS, HEALTH_LABELS, type HealthId } from './weather.ts';
 
 	type Toggle = 'startEnd' | 'radius' | 'extreme' | 'storms';
 	let { settings = $bindable() }: { settings: NotifySettings } = $props();
@@ -21,6 +22,16 @@
 		settings = { ...settings, [key]: next };
 		saveSettings(settings);
 	}
+	async function toggleHealth(id: HealthId) {
+		const next = !settings.health[id];
+		if (next && !(await ensurePermission())) {
+			denied = true;
+			return;
+		}
+		denied = false;
+		settings = { ...settings, health: { ...settings.health, [id]: next } };
+		saveSettings(settings);
+	}
 	function setKm(km: NotifySettings['km']) {
 		settings = { ...settings, km };
 		saveSettings(settings);
@@ -28,18 +39,16 @@
 </script>
 
 {#snippet toggleRow(key: Toggle, title: string, desc: string)}
+	{@render switchRow(settings[key], () => void toggle(key), title, desc)}
+{/snippet}
+
+{#snippet switchRow(on: boolean, flip: () => void, title: string, desc: string)}
 	<label class="flex cursor-pointer items-center gap-4 py-3">
 		<span class="flex-1">
 			<span class="block font-medium">{title}</span>
 			<span class="text-sm text-fg/60">{desc}</span>
 		</span>
-		<input
-			type="checkbox"
-			role="switch"
-			class="peer sr-only"
-			checked={settings[key]}
-			onchange={() => toggle(key)}
-		/>
+		<input type="checkbox" role="switch" class="peer sr-only" checked={on} onchange={flip} />
 		<span
 			class="relative h-7 w-12 shrink-0 rounded-full bg-fg/20 transition peer-checked:bg-sky-600 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400 after:absolute after:top-1 after:left-1 after:size-5 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5"
 			aria-hidden="true"
@@ -111,6 +120,18 @@
 			'Depresiones, tormentas tropicales y huracanes activos a menos de 1000 km.'
 		)}
 	</div>
+	<h3 class="mt-4 text-sm font-semibold text-sky-700 dark:text-sky-300">Salud</h3>
+	<div class="divide-y divide-fg/10">
+		{#each HEALTH_IDS as id (id)}
+			{@render switchRow(
+				settings.health[id],
+				() => void toggleHealth(id),
+				HEALTH_LABELS[id][0],
+				HEALTH_LABELS[id][1]
+			)}
+		{/each}
+	</div>
+
 	<p class="pb-2 text-xs text-fg/50">
 		No son avisos oficiales; consulta siempre a Protección Civil y al Servicio Meteorológico
 		Nacional.

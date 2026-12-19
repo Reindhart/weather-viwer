@@ -127,7 +127,9 @@ pub fn load() -> HashMap<Kind, Cfg> {
 }
 
 pub fn save(cfg: &HashMap<Kind, Cfg>) {
-    let Some(path) = config_file("widgets.json") else { return };
+    let Some(path) = config_file("widgets.json") else {
+        return;
+    };
     let result = std::fs::create_dir_all(path.parent().unwrap())
         .and_then(|_| std::fs::write(&path, serde_json::to_vec_pretty(cfg).unwrap()));
     if let Err(e) = result {
@@ -136,7 +138,9 @@ pub fn save(cfg: &HashMap<Kind, Cfg>) {
 }
 
 pub fn settings(kind: Kind, cfg: &Cfg) -> window::Settings {
-    let mut size = cfg.size.map_or(kind.default_size(), |(w, h)| Size::new(w, h));
+    let mut size = cfg
+        .size
+        .map_or(kind.default_size(), |(w, h)| Size::new(w, h));
     let position = match (cfg.pos, kind) {
         (Some((x, y)), _) => Position::Specific(Point::new(x, y)),
         // First time: on a horizontal taskbar just left of the notification area (the left end is where
@@ -152,12 +156,12 @@ pub fn settings(kind: Kind, cfg: &Cfg) -> window::Settings {
         (None, Kind::Weather) => {
             Position::SpecificWith(|w, m| Point::new(m.width - w.width - 24.0, 24.0))
         }
-        (None, Kind::Moon) => Position::SpecificWith(|w, m| {
-            Point::new(m.width - w.width - 24.0, 24.0 + 210.0 + 16.0)
-        }),
-        (None, Kind::Radar) => Position::SpecificWith(|w, m| {
-            Point::new(m.width - w.width - 24.0 - 320.0 - 16.0, 24.0)
-        }),
+        (None, Kind::Moon) => {
+            Position::SpecificWith(|w, m| Point::new(m.width - w.width - 24.0, 24.0 + 210.0 + 16.0))
+        }
+        (None, Kind::Radar) => {
+            Position::SpecificWith(|w, m| Point::new(m.width - w.width - 24.0 - 320.0 - 16.0, 24.0))
+        }
     };
     window::Settings {
         size,
@@ -210,10 +214,10 @@ mod win {
         QUNS_RUNNING_D3D_FULL_SCREEN, SHAppBarMessage, SHQueryUserNotificationState,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IsWindow, LWA_ALPHA,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, WS_EX_LAYERED,
-        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+        FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, GetWindowRect,
+        HWND_TOPMOST, IsWindow, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+        WS_EX_LAYERED, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
     };
     use windows::core::w;
 
@@ -264,7 +268,11 @@ mod win {
                 4,
             );
             // Windows 11 outlines every window; in transparent mode only text and icons should show.
-            let border: u32 = if bg == Bg::Transparent { 0xFFFF_FFFE } else { 0xFFFF_FFFF }; // COLOR_NONE / DEFAULT
+            let border: u32 = if bg == Bg::Transparent {
+                0xFFFF_FFFE
+            } else {
+                0xFFFF_FFFF
+            }; // COLOR_NONE / DEFAULT
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const u32 as _, 4);
             let m = if bg == Bg::Acrylic { -1 } else { 0 };
             let _ = DwmExtendFrameIntoClientArea(
@@ -333,8 +341,12 @@ mod win {
                         break;
                     }
                     if SHQueryUserNotificationState().is_ok_and(|s| {
-                        [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE]
-                            .contains(&s)
+                        [
+                            QUNS_BUSY,
+                            QUNS_RUNNING_D3D_FULL_SCREEN,
+                            QUNS_PRESENTATION_MODE,
+                        ]
+                        .contains(&s)
                     }) {
                         continue;
                     }
@@ -387,8 +399,7 @@ mod win {
     }
 }
 
-const L_RESIZE: &str =
-    r#"<path d="M19 13v6h-6"/><path d="M5 11V5h6"/><path d="m5 5 14 14"/>"#;
+const L_RESIZE: &str = r#"<path d="M19 13v6h-6"/><path d="M5 11V5h6"/><path d="m5 5 14 14"/>"#;
 
 impl App {
     pub fn widget_palette(&self, kind: Kind) -> (Palette, bool) {
@@ -492,7 +503,9 @@ impl App {
         let f = self.f.as_ref().unwrap();
         let place = self.place_name().to_string();
         responsive(move |size| {
-            let k = (size.width / 300.0).min(size.height / 190.0).clamp(0.6, 2.4);
+            let k = (size.width / 300.0)
+                .min(size.height / 190.0)
+                .clamp(0.6, 2.4);
             let c = &f.current;
             let s = sky(c.weather_code, c.is_day);
             let d = &f.daily;
@@ -565,7 +578,9 @@ impl App {
                 .into();
         };
         responsive(move |size| {
-            let k = (size.width / 220.0).min(size.height / 240.0).clamp(0.6, 2.4);
+            let k = (size.width / 220.0)
+                .min(size.height / 240.0)
+                .clamp(0.6, 2.4);
             let (phase, phase_icon) = moon_phase(&a.phase);
             let mut col = column![
                 icon(phase_icon, 110.0 * k),
@@ -703,9 +718,11 @@ impl App {
         let section = |title: &'static str| text(title).size(15).font(BOLD);
         let mut col = column![
             section("Notificaciones"),
-            switch("Lluvia que empieza o termina en la próxima hora", n.start_end, |v| {
-                Msg::NotifyStartEnd(v)
-            }),
+            switch(
+                "Lluvia que empieza o termina en la próxima hora",
+                n.start_end,
+                |v| { Msg::NotifyStartEnd(v) }
+            ),
             switch("Lluvia cerca de tu ubicación", n.radius, Msg::NotifyRadius),
         ]
         .spacing(10);
@@ -727,8 +744,38 @@ impl App {
             ));
         }
         col = col
-            .push(switch("Clima extremo (pronóstico)", n.extreme, Msg::NotifyExtreme))
-            .push(switch("Ciclones tropicales cercanos", n.storms, Msg::NotifyStorms))
+            .push(switch(
+                "Clima extremo (pronóstico)",
+                n.extreme,
+                Msg::NotifyExtreme,
+            ))
+            .push(switch(
+                "Ciclones tropicales cercanos",
+                n.storms,
+                Msg::NotifyStorms,
+            ))
+            .push(text("Salud").size(13).font(MEDIUM).color(p.muted));
+        for (i, (title, desc)) in crate::weather::HEALTH_LABELS.iter().enumerate() {
+            col = col.push(
+                column![
+                    toggler(n.health[i])
+                        .label(*title)
+                        .text_size(14)
+                        .size(18)
+                        .spacing(10)
+                        .on_toggle(move |v| Msg::NotifyHealth(i, v)),
+                    text(*desc).size(12).color(p.muted),
+                ]
+                .spacing(2),
+            );
+        }
+        col = col
+            .push(
+                button(text("Probar notificación").size(12).font(MEDIUM))
+                    .padding([4, 12])
+                    .style(pill(p, false))
+                    .on_press(Msg::NotifyTest),
+            )
             .push(
                 text(if crate::tray::AVAILABLE {
                     "Al cerrar la ventana la app sigue en la bandeja del sistema y avisa aunque esté cerrada."
@@ -754,18 +801,38 @@ impl App {
             if c.open {
                 w = w
                     .push(chips(vec![
-                        ("Normal", c.bg == Bg::Normal, Msg::WidgetBg(kind, Bg::Normal)),
+                        (
+                            "Normal",
+                            c.bg == Bg::Normal,
+                            Msg::WidgetBg(kind, Bg::Normal),
+                        ),
                         (
                             "Transparente",
                             c.bg == Bg::Transparent,
                             Msg::WidgetBg(kind, Bg::Transparent),
                         ),
-                        ("Acrílico", c.bg == Bg::Acrylic, Msg::WidgetBg(kind, Bg::Acrylic)),
+                        (
+                            "Acrílico",
+                            c.bg == Bg::Acrylic,
+                            Msg::WidgetBg(kind, Bg::Acrylic),
+                        ),
                     ]))
                     .push(chips(vec![
-                        ("Automático", c.theme == Mode::Auto, Msg::WidgetTheme(kind, Mode::Auto)),
-                        ("Claro", c.theme == Mode::Light, Msg::WidgetTheme(kind, Mode::Light)),
-                        ("Oscuro", c.theme == Mode::Dark, Msg::WidgetTheme(kind, Mode::Dark)),
+                        (
+                            "Automático",
+                            c.theme == Mode::Auto,
+                            Msg::WidgetTheme(kind, Mode::Auto),
+                        ),
+                        (
+                            "Claro",
+                            c.theme == Mode::Light,
+                            Msg::WidgetTheme(kind, Mode::Light),
+                        ),
+                        (
+                            "Oscuro",
+                            c.theme == Mode::Dark,
+                            Msg::WidgetTheme(kind, Mode::Dark),
+                        ),
                     ]))
                     .push(
                         row![

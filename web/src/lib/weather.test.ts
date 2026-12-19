@@ -10,6 +10,7 @@ import {
 	windName,
 	cycloneClass,
 	extremeAlerts,
+	healthAlerts,
 	nearbyAlert,
 	nowcast,
 	rainAlert,
@@ -147,4 +148,41 @@ test('gauge captions', () => {
 	assert.equal(pressureTrend(1012, 1014), 'Subiendo');
 	assert.equal(pressureTrend(1012, 1012.5), 'Estable');
 	assert.equal(pressureTrend(1012, null), null);
+});
+
+test('healthAlerts flags unhealthy hours and current air', () => {
+	const n = 4;
+	const h = {
+		time: ['2026-07-01T10:00', '2026-07-01T11:00', '2026-07-01T12:00', '2026-07-01T13:00'],
+		temperature_2m: Array(n).fill(25),
+		apparent_temperature: Array(n).fill(25),
+		precipitation: [0, 12, 3, 0],
+		weather_code: Array(n).fill(0),
+		wind_gusts_10m: Array(n).fill(10),
+		uv_index: [5, 9, 10.4, 7],
+		wind_speed_10m: [10, 10, 10, 55],
+		visibility: [20000, 800, 420, 20000],
+		dew_point_2m: [18, 18, 18, 18],
+		relative_humidity_2m: [70, 70, 70, 70]
+	};
+	const a = healthAlerts(h, 0, 160);
+	assert.deepEqual(
+		a.map((x) => [x.kind, x.at]),
+		[
+			['uv', '2026-07-01T11:00'],
+			['wind', '2026-07-01T13:00'],
+			['visibility', '2026-07-01T11:00'],
+			['rain', '2026-07-01T11:00'],
+			['air', '2026-07-01T10:00']
+		]
+	);
+	assert.match(a[0].detail, /Hasta 10\./);
+	assert.match(a[2].detail, /menos de 400 m/);
+	assert.match(a[4].detail, /^ICA 160, dañino\./);
+	assert.deepEqual(
+		healthAlerts(h, 0, 90)
+			.map((x) => x.kind)
+			.includes('air'),
+		false
+	);
 });

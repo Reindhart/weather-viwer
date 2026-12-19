@@ -1,4 +1,6 @@
-// Browser notifications while the app is open. Background push needs a service worker + Web Push (next step).
+// System notifications through the browser while the app is open (also in a background tab).
+// shortcut: nothing arrives with every tab closed; that needs Web Push (VAPID + a backend scheduler).
+import { HEALTH_IDS, type HealthId } from './weather.ts';
 
 export type NotifySettings = {
 	startEnd: boolean;
@@ -6,6 +8,7 @@ export type NotifySettings = {
 	km: 10 | 25 | 50;
 	extreme: boolean;
 	storms: boolean;
+	health: Record<HealthId, boolean>;
 };
 const KEY = 'notify:settings';
 const SENT = 'notify:sent';
@@ -14,12 +17,14 @@ const DEFAULTS: NotifySettings = {
 	radius: false,
 	km: 25,
 	extreme: false,
-	storms: false
+	storms: false,
+	health: Object.fromEntries(HEALTH_IDS.map((id) => [id, false])) as Record<HealthId, boolean>
 };
 
 export function loadSettings(): NotifySettings {
 	try {
-		return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
+		const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<NotifySettings>;
+		return { ...DEFAULTS, ...s, health: { ...DEFAULTS.health, ...s.health } };
 	} catch {
 		return DEFAULTS;
 	}
@@ -48,5 +53,18 @@ export function send(
 	for (const k in sent) if (now - sent[k] > 86_400_000) delete sent[k];
 	sent[key] = now;
 	localStorage.setItem(SENT, JSON.stringify(sent));
-	new Notification('Clima', { body, tag: body, icon: '/favicon.png' });
+	void show(body, key);
+}
+
+// Through the service worker when there is one: Chrome on Android only allows that way
+// (`new Notification` throws there), and a click then brings the app's tab back.
+async function show(body: string, tag: string) {
+	const opts: NotificationOptions = { body, tag, icon: '/favicon.png', badge: '/favicon.png' };
+	try {
+		const reg = await navigator.serviceWorker?.getRegistration();
+		if (reg?.active) return await reg.showNotification('Clima', opts);
+		new Notification('Clima', opts);
+	} catch (e) {
+		console.warn('notificación no mostrada', e);
+	}
 }

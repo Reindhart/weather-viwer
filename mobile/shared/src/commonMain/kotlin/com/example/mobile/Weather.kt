@@ -111,29 +111,75 @@ val ALERT_ICONS = mapOf(
 
 // Extreme-weather thresholds over the next `hours` of forecast from index `start`.
 // Each rule reports its first hour and its worst value. Derived from the model, not an official warning.
-fun extremeAlerts(h: Hourly, start: Int, hours: Int = 24): List<ExtremeAlert> {
-    val idx = (start until min(start + hours, h.time.size)).toList()
+// A threshold rule over the hours `idx`: reports its first hour and its worst value, or nothing (web: rulesOver).
+private class Rules(val time: List<String>, val idx: List<Int>) {
     fun rule(
         id: String, title: String, hit: (Int) -> Boolean, detail: (Double) -> String,
         value: (Int) -> Double, worst: (List<Double>) -> Double = { it.max() },
     ): List<ExtremeAlert> {
         val hits = idx.filter(hit)
         if (hits.isEmpty()) return emptyList()
-        val at = h.time[hits[0]]
+        val at = time[hits[0]]
         return listOf(ExtremeAlert(id, "$id@${at.take(10)}", title, detail(worst(hits.map(value))), at))
     }
-    val code = { i: Int -> h.weatherCode[i] }
-    val hail = rule("hail", "Tormenta con granizo", { code(it) == 96 || code(it) == 99 }, { "Posible granizo y actividad eléctrica." }, { code(it).toDouble() })
-    val storm = if (hail.isNotEmpty()) emptyList() else
-        rule("storm", "Tormenta eléctrica", { code(it) == 95 }, { "Rayos y lluvia fuerte posibles." }, { code(it).toDouble() })
-    return hail + storm +
-        rule("rain", "Lluvia intensa", { h.precipitation[it] >= 15 }, { "Hasta ${it.roundToInt()} mm en una hora." }, { h.precipitation[it] }) +
-        rule("wind", "Rachas fuertes", { h.windGusts[it] >= 70 }, { "Rachas de hasta ${it.roundToInt()} km/h." }, { h.windGusts[it] }) +
-        rule("heat", "Calor extremo", { h.apparentTemperature[it] >= 40 }, { "Sensación térmica de hasta ${it.roundToInt()}°C." }, { h.apparentTemperature[it] }) +
-        rule("frost", "Helada", { h.temperature[it] <= 0 }, { "Temperatura de hasta ${it.roundToInt()}°C." }, { h.temperature[it] }, { it.min() }) +
-        rule("uv", "Radiación UV extrema", { h.uvIndex[it] >= 11 }, { "Índice UV de hasta ${it.roundToInt()}. Evita el sol al mediodía." }, { h.uvIndex[it] })
 }
 
+private fun nextHours(h: Hourly, start: Int, hours: Int) = Rules(h.time, (start until min(start + hours, h.time.size)).toList())
+
+fun extremeAlerts(h: Hourly, start: Int, hours: Int = 24): List<ExtremeAlert> {
+    val r = nextHours(h, start, hours)
+    val code = { i: Int -> h.weatherCode[i] }
+    val hail = r.rule("hail", "Tormenta con granizo", { code(it) == 96 || code(it) == 99 }, { "Posible granizo y actividad eléctrica." }, { code(it).toDouble() })
+    val storm = if (hail.isNotEmpty()) emptyList() else
+        r.rule("storm", "Tormenta eléctrica", { code(it) == 95 }, { "Rayos y lluvia fuerte posibles." }, { code(it).toDouble() })
+    return hail + storm +
+        r.rule("rain", "Lluvia intensa", { h.precipitation[it] >= 15 }, { "Hasta ${it.roundToInt()} mm en una hora." }, { h.precipitation[it] }) +
+        r.rule("wind", "Rachas fuertes", { h.windGusts[it] >= 70 }, { "Rachas de hasta ${it.roundToInt()} km/h." }, { h.windGusts[it] }) +
+        r.rule("heat", "Calor extremo", { h.apparentTemperature[it] >= 40 }, { "Sensación térmica de hasta ${it.roundToInt()}°C." }, { h.apparentTemperature[it] }) +
+        r.rule("frost", "Helada", { h.temperature[it] <= 0 }, { "Temperatura de hasta ${it.roundToInt()}°C." }, { h.temperature[it] }, { it.min() }) +
+        r.rule("uv", "Radiación UV extrema", { h.uvIndex[it] >= 11 }, { "Índice UV de hasta ${it.roundToInt()}. Evita el sol al mediodía." }, { h.uvIndex[it] })
+}
+
+// Health indicators the user can be warned about, one switch each (same ids and order in every port).
+val HEALTH_IDS = listOf("uv", "wind", "visibility", "rain", "dew", "humidity", "air")
+
+// Settings switch for each: title and when it fires.
+val HEALTH_LABELS = mapOf(
+    "uv" to ("Índice UV muy alto" to "UV de 8 o más: la piel sin protección se quema en minutos."),
+    "wind" to ("Viento muy fuerte" to "Viento sostenido de 50 km/h o más."),
+    "visibility" to ("Baja visibilidad" to "Niebla con menos de 1 km de visibilidad."),
+    "rain" to ("Precipitación fuerte" to "10 mm o más de lluvia en una hora."),
+    "dew" to ("Bochorno opresivo" to "Punto de rocío de 24 °C o más."),
+    "humidity" to ("Humedad muy alta" to "Más de 80 % de humedad relativa."),
+    "air" to ("Mala calidad del aire" to "Índice de calidad del aire mayor a 100."),
+)
+
+// Unhealthy ranges over the next `hours`, on the glossary's bands (web: healthAlerts). Air uses the current
+// value only: the backend has no air forecast.
+fun healthAlerts(h: Hourly, start: Int, aqi: Int?, hours: Int = 24): List<ExtremeAlert> {
+    val r = nextHours(h, start, hours)
+    val byId: Map<String, () -> List<ExtremeAlert>> = mapOf(
+        "uv" to { r.rule("uv", "Índice UV muy alto", { h.uvIndex[it] >= 8 }, { "Hasta ${it.roundToInt()}. Usa protector solar y evita el sol de 11 a 16 h." }, { h.uvIndex[it] }) },
+        "wind" to { r.rule("wind", "Viento muy fuerte", { h.windSpeed[it] >= 50 }, { "Viento sostenido de hasta ${it.roundToInt()} km/h." }, { h.windSpeed[it] }) },
+        "visibility" to {
+            r.rule(
+                "visibility", "Baja visibilidad", { h.visibility[it] < 1000 },
+                { "Niebla: se ve a menos de ${maxOf(50, (it / 50).roundToInt() * 50)} m. Maneja con precaución." }, { h.visibility[it] }, { it.min() },
+            )
+        },
+        "rain" to { r.rule("rain", "Precipitación fuerte", { h.precipitation[it] >= 10 }, { "Hasta ${it.roundToInt()} mm en una hora; posibles encharcamientos." }, { h.precipitation[it] }) },
+        "dew" to { r.rule("dew", "Bochorno opresivo", { h.dewPoint[it] >= 24 }, { "Punto de rocío de hasta ${it.roundToInt()}°C: hidrátate y evita esfuerzos." }, { h.dewPoint[it] }) },
+        "humidity" to { r.rule("humidity", "Humedad muy alta", { h.humidity[it] > 80 }, { "Hasta ${it.roundToInt()} %. Puede sentirse bochorno y formarse niebla." }, { h.humidity[it].toDouble() }) },
+        "air" to {
+            if (aqi == null || aqi <= 100 || start >= h.time.size) emptyList()
+            else {
+                val at = h.time[start]
+                listOf(ExtremeAlert("air", "air@${at.take(10)}", "Mala calidad del aire", "ICA $aqi, ${aqiLevel(aqi).label.lowercase()}. Reduce la actividad al aire libre, sobre todo si eres sensible.", at))
+            }
+        },
+    )
+    return HEALTH_IDS.flatMap { byId.getValue(it)() }
+}
 // Saffir-Simpson class from maximum sustained wind (km/h).
 fun cycloneClass(windKmh: Double): String = when {
     windKmh < 63 -> "Depresión tropical"

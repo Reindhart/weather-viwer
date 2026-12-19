@@ -270,10 +270,12 @@ las reglas de repetición de notificaciones (`notify.rs`). Los iconos Meteocons 
 
 - **Dominio de la web en producción.** Cuando la web tenga dominio, agrégalo a `CORS_ORIGINS` en el backend
   desplegado; sin eso el navegador rechaza las respuestas (las apps nativas no usan CORS).
-- **Escritorio fuera de Windows.** Ubicación automática, bandeja, notificaciones y el estilo de los widgets (acrílico, opacidad, barra de tareas) usan APIs de Windows (crates `windows` y `tray-icon`); en Linux y macOS queda el buscador y, al cerrar la ventana, la app termina. La compilación para esas plataformas no se ha probado.
+- **Escritorio fuera de Windows.** Ubicación automática, bandeja y el estilo de los widgets (acrílico, opacidad, barra de tareas) usan APIs de Windows (crates `windows` y `tray-icon`); en Linux y macOS queda el buscador, las notificaciones salen con `notify-send` / `osascript` y, al cerrar la ventana, la app termina. La compilación para esas plataformas no se ha probado.
 - **Unidades en web y escritorio.** El pingüino, los medidores, la gráfica de 24 h y los rangos de 5 días ya
-  están en las tres apps, pero solo Android permite cambiar unidades (°F, m/s, inHg…). Las notificaciones
-  móviles solo tienen la configuración, aún no se envían en segundo plano.
+  están en las tres apps, pero solo Android permite cambiar unidades (°F, m/s, inHg…). 
+- **Notificaciones.** Las tres apps usan las del sistema con las mismas reglas (lluvia, clima extremo, ciclones
+  y salud). Android revisa cada 15 min con `JobScheduler` aunque la app esté cerrada; la web solo mientras haya
+  una pestaña abierta (no hay Web Push), y iOS no las envía.
 - **Lint de la web.** `pnpm lint` falla desde antes por la regla estricta de tipos sobre el JSON sin tipar de
   Open-Meteo (`+page.svelte`, `RadarMap.svelte`); se arregla al definir DTOs propios en el backend.
 - **iOS fuera de alcance por ahora.** No hay dispositivo Apple; el código de `mobile/iosApp` y los `actual` de `iosMain` se mantienen como stubs mínimos.

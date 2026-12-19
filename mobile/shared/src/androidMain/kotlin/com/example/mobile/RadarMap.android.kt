@@ -12,6 +12,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
@@ -64,6 +65,7 @@ private class RadarController(context: Context, private val lat: Double, private
     private var style: Style? = null
     private var styleUrl = ""
     private var latest: RadarState? = null
+    private var recentered = 0
 
     init {
         MapLibre.getInstance(context)
@@ -81,6 +83,11 @@ private class RadarController(context: Context, private val lat: Double, private
     fun render(s: RadarState) {
         latest = s
         val m = map ?: return
+        if (s.recenter != recentered) {
+            recentered = s.recenter
+            // Close enough for streets; radar tiles overzoom past 7.
+            m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), 9.0), 900)
+        }
         val url = if (s.dark) STYLE_DARK else STYLE_LIGHT
         if (url != styleUrl) {
             // A new style drops every custom layer; they are re-added once it loads.

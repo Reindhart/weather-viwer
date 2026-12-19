@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Coarse location for the local forecast; the backend rounds it to ~1 km anyway. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Weather notices (NotifyJob), and keeping that job scheduled across reboots. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="true"
@@ -24,6 +27,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".NotifyJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Home-screen widgets (widget/Widgets.kt). The app pings them after each forecast. -->
         <receiver
             android:name=".widget.ForecastWidget"
@@ -193,6 +200,28 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_radar_info" />
         </receiver>
-    </application>
+        <receiver
+            android:name=".widget.IndicatorsWidget"
+            android:exported="false"
+            android:label="@string/widget_indicators">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.mobile.action.REFRESH_WIDGETS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_indicators_info" />
+        </receiver>
+        <!-- Indicator picker; the launcher starts it, so it must be exported. Own task, so it never shows the app behind. -->
+        <activity
+            android:name=".widget.IndicatorsConfigActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>    </application>
 
 </manifest>

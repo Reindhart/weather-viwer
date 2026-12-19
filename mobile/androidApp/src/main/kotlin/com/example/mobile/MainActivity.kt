@@ -27,11 +27,25 @@ class MainActivity : ComponentActivity() {
         if (granted) readLocation()
     }
 
+    private var onNotifyAnswer: ((Boolean) -> Unit)? = null
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        onNotifyAnswer?.invoke(granted)
+        onNotifyAnswer = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         initPlatform(this)
         tab = tabOf(intent)
+        NotifyJob.schedule(this)
+        // Asked only when the user turns a notification on (Android 13+ needs it at run time).
+        notificationPermissionHook = { onResult ->
+            if (Build.VERSION.SDK_INT >= 33) {
+                onNotifyAnswer = onResult
+                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else onResult(true)
+        }
 
         // Coarse is enough: the backend rounds coordinates to ~1 km. Without permission the app uses the default city.
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) readLocation()

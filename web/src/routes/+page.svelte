@@ -15,6 +15,8 @@
 	import DailyChart from '#lib/DailyChart.svelte';
 	import DayRanges from '#lib/DayRanges.svelte';
 	import Gauges from '#lib/Gauges.svelte';
+	import InfoButton from '#lib/InfoButton.svelte';
+	import type { TopicId } from '#lib/glossary.ts';
 	import Penguin from '#lib/Penguin.svelte';
 	import SunMoon from '#lib/SunMoon.svelte';
 	import NotificationsDialog from '#lib/NotificationsDialog.svelte';
@@ -24,6 +26,9 @@
 		ALERT_ICONS,
 		aqiLevel,
 		extremeAlerts,
+		healthAlerts,
+		type HealthHourly,
+		type HealthId,
 		mascot,
 		nearbyAlert,
 		nowcast,
@@ -94,6 +99,9 @@
 		if (notify.extreme)
 			for (const a of alerts) send(`${a.title}, ${when(a.at)}. ${a.detail}`, { key: a.id, ttl });
 		if (notify.storms) for (const s of storms) send(stormAlert(s), { key: `storm:${s.name}`, ttl });
+		for (const a of health)
+			if (notify.health[a.kind as HealthId])
+				send(`${a.title}, ${when(a.at)}. ${a.detail}`, { key: `health:${a.id}`, ttl });
 	}
 
 	// Optional: without the cyclone provider the page keeps working with an empty list.
@@ -125,7 +133,14 @@
 	let clockTheme = $state(themeAt(new Date()));
 	const theme = $derived(mode === 'auto' ? clockTheme : mode);
 	$effect(() => {
-		document.documentElement.classList.toggle('dark', theme === 'dark');
+		const root = document.documentElement;
+		const dark = theme === 'dark';
+		if (root.classList.contains('dark') === dark) return;
+		const flip = () => void root.classList.toggle('dark', dark);
+		// Cross-fade the whole page; browsers without View Transitions (or with reduced motion) switch at once.
+		if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches)
+			flip();
+		else document.startViewTransition(flip);
 	});
 
 	function cycleTheme() {
@@ -223,17 +238,21 @@
 	const rain = $derived(
 		f ? nowcast(f.minutely_15.time, f.minutely_15.precipitation, cur.time) : null
 	);
-	const alerts = $derived.by(() => {
-		if (!f) return [];
-		const h = f.hourly as Hourly;
-		return extremeAlerts(
-			h,
-			Math.max(
-				0,
-				h.time.findIndex((t) => t.slice(0, 13) === (cur.time as string).slice(0, 13))
-			)
-		);
-	});
+	// First hourly slot of the current hour.
+	const start = $derived(
+		f
+			? Math.max(
+					0,
+					(f.hourly.time as string[]).findIndex(
+						(t) => t.slice(0, 13) === (cur.time as string).slice(0, 13)
+					)
+				)
+			: 0
+	);
+	const alerts = $derived(f ? extremeAlerts(f.hourly as Hourly, start) : []);
+	const health = $derived(
+		f ? healthAlerts(f.hourly as HealthHourly, start, aq?.us_aqi ?? null) : []
+	);
 	const AQI_MAX = 300;
 
 	const penguin = $derived(
@@ -280,7 +299,7 @@
 {/snippet}
 
 <!-- Row for "Condiciones actuales": round icon badge + label + value. -->
-{#snippet cond(icon: string, label: string, value: string)}
+{#snippet cond(icon: string, label: string, value: string, topic: TopicId, reading: number)}
 	<div class="flex items-center gap-3">
 		<span class="grid size-11 shrink-0 place-items-center rounded-full bg-fg/5">
 			{#if icon === 'eye'}<Eye size={22} class="text-sky-500" />{:else}<WeatherIcon
@@ -289,7 +308,9 @@
 				/>{/if}
 		</span>
 		<span class="min-w-0">
-			<span class="block text-xs text-fg/60">{label}</span>
+			<span class="flex items-center gap-0.5 text-xs text-fg/60">
+				{label}<InfoButton {topic} value={reading} small />
+			</span>
 			<span class="block font-medium">{value}</span>
 		</span>
 	</div>
@@ -327,7 +348,7 @@
 					aria-label="Notificaciones"
 				>
 					<Bell size={18} />
-					{#if notify.startEnd || notify.radius}<span
+					{#if notify.startEnd || notify.radius || notify.extreme || notify.storms || Object.values(notify.health).some(Boolean)}<span
 							class="absolute top-1.5 right-1.5 size-2 rounded-full bg-sky-500"
 						></span>{/if}
 				</button>
@@ -462,13 +483,27 @@
 				<div class="card">
 					<h2 class="card-title">Más condiciones</h2>
 					<div class="grid grid-cols-2 gap-x-4 gap-y-4">
-						{@render cond('cloudy', 'Nubosidad', `${cur.cloud_cover}%`)}
-						{@render cond('eye', 'Visibilidad', `${(cur.visibility / 1000).toFixed(0)} km`)}
-						{@render cond('raindrop', 'Precipitación', `${cur.precipitation} mm`)}
+						{@render cond('cloudy', 'Nubosidad', `${cur.cloud_cover}%`, 'clouds', cur.cloud_cover)}
+						{@render cond(
+							'eye',
+							'Visibilidad',
+							`${(cur.visibility / 1000).toFixed(0)} km`,
+							'visibility',
+							cur.visibility / 1000
+						)}
+						{@render cond(
+							'raindrop',
+							'Precipitación',
+							`${cur.precipitation} mm`,
+							'precipitation',
+							cur.precipitation
+						)}
 						{@render cond(
 							'thermometer-colder',
 							'Punto de rocío',
-							`${cur.dew_point_2m.toFixed(0)}°`
+							`${cur.dew_point_2m.toFixed(0)}°`,
+							'dew',
+							cur.dew_point_2m
 						)}
 					</div>
 				</div>
@@ -476,7 +511,10 @@
 				{#if aq}
 					{@const lvl = aqiLevel(aq.us_aqi)}
 					<div class="card">
-						<h2 class="card-title">Calidad del aire</h2>
+						<div class="flex items-start justify-between gap-2">
+							<h2 class="card-title">Calidad del aire</h2>
+							<InfoButton topic="aqi" value={aq.us_aqi} />
+						</div>
 						<div class="flex flex-wrap items-center justify-around gap-4">
 							<svg
 								viewBox="0 0 120 120"

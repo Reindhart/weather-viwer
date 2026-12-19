@@ -25,3 +25,7 @@ actual fun weatherUpdated() = Unit
 
 // shortcut: iOS always uses the deployed backend; read Platform.isDebugBinary when iOS is in scope.
 actual fun isDebugBuild(): Boolean = false
+
+// shortcut: iOS has no notifications yet (UNUserNotificationCenter), add them with the iOS app.
+actual fun requestNotifications(onGranted: () -> Unit) = Unit
+actual fun postNotification(key: String, text: String) = Unit

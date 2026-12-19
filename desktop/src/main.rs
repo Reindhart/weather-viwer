@@ -6,6 +6,7 @@
 mod api;
 mod art;
 mod charts;
+mod glossary;
 mod legend;
 mod location;
 mod map;
@@ -20,9 +21,10 @@ mod widgets;
 use api::{Coords, RadarFrame};
 use charts::{AqiRing, Lines, SunMoon, rgb};
 use iced::widget::{
-    button, canvas, column, container, image, row, rule, scrollable, slider, space, stack, svg,
-    text, text_input,
+    button, canvas, center, column, container, image, mouse_area, opaque, row, rule, scrollable,
+    slider, space, stack, svg, text, text_input,
 };
+use iced::window;
 use iced::{
     Alignment, Background, Border, Color, Element, Fill, Font, Padding, Point, Radians,
     Subscription, Task, font,
@@ -30,13 +32,12 @@ use iced::{
 use location::Place;
 use map::{BaseMap, Fetch, MapCanvas, MapMsg, Raster, TileId, Tiles, View};
 use model::{Astro, Forecast};
-use iced::window;
 use std::collections::{HashMap, VecDeque};
-use widgets::{Bg, Kind};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use theme::{DANGER, Palette, WARN, palette, tint};
 use weather::*;
+use widgets::{Bg, Kind};
 
 // shortcut: icons load from the source tree; embed them (include_bytes!) before packaging a release.
 const ICONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons/");
@@ -130,6 +131,7 @@ enum Msg {
     Recenter,
     Layer(Layer),
     Legend,
+    Info(Option<(&'static str, Option<f64>)>), // glossary sheet: topic and current reading; None closes it
     Play,
     Tick,
     Anim, // redraw for the mascot's animation
@@ -166,6 +168,8 @@ enum Msg {
     NotifyKm(u32),
     NotifyExtreme(bool),
     NotifyStorms(bool),
+    NotifyHealth(usize, bool), // index into HEALTH_IDS
+    NotifyTest,
     Nearby(Coords, Result<Vec<(f64, f64)>, String>),
 }
 
@@ -199,6 +203,7 @@ struct App {
     owm: Vec<&'static str>,
     owm_ok: bool,
     legend: bool,
+    info: Option<(&'static str, Option<f64>)>,
     prefetch: bool, // all frames, once the user plays or scrubs the timeline
     rv_sent: VecDeque<Instant>, // RainViewer requests in the last minute
     backlog: bool,  // radar tiles left for when the budget frees up
@@ -209,7 +214,7 @@ struct App {
     widgets: HashMap<Kind, widgets::Cfg>,
     widgets_dirty: bool,
     wview: View, // the radar widget pans and zooms on its own
-    panel: bool,  // notification and widget settings in place of the tab content
+    panel: bool, // notification and widget settings in place of the tab content
     notify: notify::Settings,
     born: Instant, // the mascot's animation clock
 }
@@ -249,6 +254,7 @@ impl App {
             owm: vec![],
             owm_ok: false,
             legend: false,
+            info: None,
             prefetch: false,
             rv_sent: VecDeque::new(),
             backlog: false,
@@ -340,13 +346,20 @@ impl App {
     }
 
     fn widget_id(&self, kind: Kind) -> Option<window::Id> {
-        self.windows.iter().find(|(_, k)| **k == kind).map(|(id, _)| *id)
+        self.windows
+            .iter()
+            .find(|(_, k)| **k == kind)
+            .map(|(id, _)| *id)
     }
 
     // Re-applies backdrop, dark mode and opacity after a setting (or the automatic theme) changes.
     fn restyle(&self, kind: Kind) {
         if let Some(h) = self.hwnds.get(&kind) {
-            widgets::restyle(*h, &self.widgets[&kind], self.dark_for(self.widgets[&kind].theme));
+            widgets::restyle(
+                *h,
+                &self.widgets[&kind],
+                self.dark_for(self.widgets[&kind].theme),
+            );
         }
     }
 
@@ -359,7 +372,7 @@ impl App {
         }
     }
 
-    // Same rules as the web's checkAlerts: rain soon, rain nearby, extreme forecast, cyclones.
+    // Same rules as the web's checkAlerts: rain soon, rain nearby, extreme forecast, health, cyclones.
     fn check_alerts(&self) -> Task<Msg> {
         let (Some(f), n) = (&self.f, self.notify) else {
             return Task::none();
@@ -374,8 +387,33 @@ impl App {
         let ttl = 12 * notify::HOUR_MS;
         if n.extreme {
             for a in extreme_alerts(&f.hourly, start_hour(f), 24) {
-                let body = format!("{}, {}. {}", a.title, when_label(&a.at, &f.current.time), a.detail);
+                let body = format!(
+                    "{}, {}. {}",
+                    a.title,
+                    when_label(&a.at, &f.current.time),
+                    a.detail
+                );
                 notify::send(&body, &format!("{}:{}", a.kind, &a.at[..10]), ttl);
+            }
+        }
+        for a in health_alerts(
+            &f.hourly,
+            start_hour(f),
+            f.air.as_ref().map(|a| a.us_aqi),
+            24,
+        ) {
+            let on = HEALTH_IDS
+                .iter()
+                .position(|&id| id == a.kind)
+                .is_some_and(|i| n.health[i]);
+            if on {
+                let body = format!(
+                    "{}, {}. {}",
+                    a.title,
+                    when_label(&a.at, &f.current.time),
+                    a.detail
+                );
+                notify::send(&body, &format!("health:{}:{}", a.kind, &a.at[..10]), ttl);
             }
         }
         if n.storms {
@@ -656,6 +694,8 @@ impl App {
             }
             Msg::Recenter => {
                 (self.view.lat, self.view.lon) = (self.coords.lat, self.coords.lon);
+                // Close enough for streets; radar tiles overzoom past 7.
+                self.view.zoom = 9.0;
                 return self.fetch_tiles();
             }
 
@@ -703,7 +743,12 @@ impl App {
             }
             Msg::WidgetOpened(kind, h) => {
                 self.hwnds.insert(kind, h);
-                widgets::started(h, kind, &self.widgets[&kind], self.dark_for(self.widgets[&kind].theme));
+                widgets::started(
+                    h,
+                    kind,
+                    &self.widgets[&kind],
+                    self.dark_for(self.widgets[&kind].theme),
+                );
                 if kind == Kind::Radar {
                     return self.fetch_tiles();
                 }
@@ -772,6 +817,8 @@ impl App {
             Msg::NotifyKm(km) => self.set_notify(|n| n.km = km),
             Msg::NotifyExtreme(v) => self.set_notify(|n| n.extreme = v),
             Msg::NotifyStorms(v) => self.set_notify(|n| n.storms = v),
+            Msg::NotifyHealth(i, v) => self.set_notify(|n| n.health[i] = v),
+            Msg::NotifyTest => notify::send("Así se verán los avisos del clima.", "test", 0),
             Msg::Nearby(c, Ok(points)) if c == self.coords => {
                 if let Some(m) = nearby_alert(&points, self.notify.km) {
                     notify::send(&m, &m, notify::HOUR_MS);
@@ -794,6 +841,7 @@ impl App {
                 return self.fetch_tiles();
             }
             Msg::Legend => self.legend = !self.legend,
+            Msg::Info(i) => self.info = i,
             Msg::Play => {
                 self.playing = !self.playing && !self.frames.is_empty();
                 self.prefetch = true;
@@ -864,7 +912,9 @@ impl App {
     }
 
     fn place_name_for<'a>(&'a self, f: &'a Forecast) -> &'a str {
-        self.manual.as_ref().map_or(f.place.as_str(), |m| m.name.as_str())
+        self.manual
+            .as_ref()
+            .map_or(f.place.as_str(), |m| m.name.as_str())
     }
 
     fn close_search(&mut self) {
@@ -967,7 +1017,7 @@ impl App {
             .add_stop(0.0, p.gradient[0])
             .add_stop(0.45, p.gradient[1])
             .add_stop(1.0, p.gradient[2]);
-        container(column![self.header(p), body].spacing(16).padding(Padding {
+        let page = container(column![self.header(p), body].spacing(16).padding(Padding {
             top: 16.0,
             right: 24.0,
             bottom: 24.0,
@@ -979,8 +1029,21 @@ impl App {
             background: Some(iced::Gradient::Linear(bg).into()),
             text_color: Some(p.fg),
             ..Default::default()
-        })
-        .into()
+        });
+        // Always a two-layer stack, so opening the sheet doesn't rebuild the tree (and reset the scroll).
+        let sheet: Element<'_, Msg> = match self.info {
+            None => space().into(),
+            Some((topic, reading)) => {
+                // Modal: the dimmed backdrop swallows input and closes on click; the sheet itself is opaque to it.
+                let backdrop =
+                    center(opaque(info_sheet(p, topic, reading))).style(|_| container::Style {
+                        background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.5).into()),
+                        ..Default::default()
+                    });
+                opaque(mouse_area(backdrop).on_press(Msg::Info(None)))
+            }
+        };
+        stack![page, sheet].into()
     }
 
     // Loading / error state for the tabs before the first forecast arrives.
@@ -1161,7 +1224,11 @@ impl App {
             .on_press(Msg::Theme),
             button(
                 row![
-                    lucide(L_SLIDERS, 16.0, if self.panel { on_accent(p) } else { p.fg }),
+                    lucide(
+                        L_SLIDERS,
+                        16.0,
+                        if self.panel { on_accent(p) } else { p.fg }
+                    ),
                     text("Avisos y widgets").size(14)
                 ]
                 .spacing(8)
@@ -1341,17 +1408,16 @@ impl App {
                         let (label, color) = aqi_level(aq.us_aqi);
                         container(
                             row![
-                                container(space())
-                                    .width(8)
-                                    .height(8)
-                                    .style(move |_| container::Style {
+                                container(space()).width(8).height(8).style(move |_| {
+                                    container::Style {
                                         background: Some(rgb(color).into()),
                                         border: Border {
                                             radius: 4.0.into(),
                                             ..Default::default()
                                         },
                                         ..Default::default()
-                                    }),
+                                    }
+                                }),
                                 text(format!("ICA {} · {label}", aq.us_aqi)).size(13)
                             ]
                             .spacing(6)
@@ -1399,32 +1465,43 @@ impl App {
         ));
         col = col.push(self.gauges(p, f, start));
 
+        // (icon, label, value, glossary topic, reading in the topic's unit)
         let conditions = [
             (
-                "cloudy".to_string(),
+                "cloudy",
                 "Nubosidad",
                 format!("{}%", cur.cloud_cover),
+                "clouds",
+                cur.cloud_cover as f64,
             ),
             (
-                "eye".into(),
+                "eye",
                 "Visibilidad",
                 format!("{} km", f0(cur.visibility / 1000.0)),
+                "visibility",
+                cur.visibility / 1000.0,
             ),
             (
-                "raindrop".into(),
+                "raindrop",
                 "Precipitación",
                 format!("{} mm", cur.precipitation),
+                "precipitation",
+                cur.precipitation,
             ),
             (
-                "thermometer-colder".into(),
+                "thermometer-colder",
                 "Punto de rocío",
                 format!("{}°", f0(cur.dew_point)),
+                "dew",
+                cur.dew_point,
             ),
         ];
         let grid = column(conditions.chunks(2).map(|pair| {
-            row(pair.iter().map(|(i, l, v)| condition(p, i, l, v.clone())))
-                .spacing(12)
-                .into()
+            row(pair
+                .iter()
+                .map(|(i, l, v, topic, r)| condition(p, i, l, v.clone(), topic, *r)))
+            .spacing(12)
+            .into()
         }))
         .spacing(14);
         col = col.push(card(p, Some("Más condiciones"), None, grid));
@@ -1437,34 +1514,44 @@ impl App {
                 ("Ozono", aq.ozone),
                 ("NO₂", aq.no2),
             ];
+            // Own title row (not card's), so the "i" sits next to it.
+            let title = row![
+                text("Calidad del aire").size(15).font(BOLD).width(Fill),
+                info_button(p, "aqi", Some(aq.us_aqi as f64))
+            ]
+            .align_y(Alignment::Center);
             col = col.push(card(
                 p,
-                Some("Calidad del aire"),
                 None,
-                row![
-                    canvas(AqiRing {
-                        aqi: aq.us_aqi,
-                        color: rgb(color),
-                        palette: p
-                    })
-                    .width(130)
-                    .height(130),
-                    column![
-                        row![
-                            icon("smoke-particles", 28.0),
-                            text(label).color(rgb(color)).font(BOLD)
+                None,
+                column![
+                    title,
+                    row![
+                        canvas(AqiRing {
+                            aqi: aq.us_aqi,
+                            color: rgb(color),
+                            palette: p
+                        })
+                        .width(130)
+                        .height(130),
+                        column![
+                            row![
+                                icon("smoke-particles", 28.0),
+                                text(label).color(rgb(color)).font(BOLD)
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center)
                         ]
-                        .spacing(6)
-                        .align_y(Alignment::Center)
+                        .extend(
+                            pollutants
+                                .map(|(k, v)| text(format!("{k} {} µg/m³", f1(v))).size(14).into())
+                        )
+                        .spacing(4),
                     ]
-                    .extend(
-                        pollutants
-                            .map(|(k, v)| text(format!("{k} {} µg/m³", f1(v))).size(14).into())
-                    )
-                    .spacing(4),
+                    .spacing(24)
+                    .align_y(Alignment::Center)
                 ]
-                .spacing(24)
-                .align_y(Alignment::Center),
+                .spacing(10),
             ));
         }
         col.into()
@@ -1481,10 +1568,14 @@ impl App {
             row![
                 text(day_name(i, &d.time[i])).font(MEDIUM).width(56),
                 icon(&sky(d.weather_code[i], true).icon, 36.0),
-                text(if pr >= 10 { format!("{pr}%") } else { String::new() })
-                    .size(13)
-                    .color(p.accent)
-                    .width(44),
+                text(if pr >= 10 {
+                    format!("{pr}%")
+                } else {
+                    String::new()
+                })
+                .size(13)
+                .color(p.accent)
+                .width(44),
                 text(format!("{}°", f0(d.min[i])))
                     .color(p.muted)
                     .width(36)
@@ -1508,10 +1599,14 @@ impl App {
         column(rows)
             .push(
                 container(
-                    button(text(format!("Ver los {} días", d.time.len())).size(13).font(MEDIUM))
-                        .padding([6, 14])
-                        .style(pill(p, false))
-                        .on_press(Msg::Tab(Tab::Days)),
+                    button(
+                        text(format!("Ver los {} días", d.time.len()))
+                            .size(13)
+                            .font(MEDIUM),
+                    )
+                    .padding([6, 14])
+                    .style(pill(p, false))
+                    .on_press(Msg::Tab(Tab::Days)),
                 )
                 .align_right(Fill),
             )
@@ -1534,52 +1629,73 @@ impl App {
         } else {
             ("Amanecer", &d.sunrise[0][11..])
         };
-        let tiles: Vec<(String, String, String, Dial)> = vec![
+        // (title, value, caption, dial, glossary topic, reading)
+        type Tile = (String, String, String, Dial, &'static str, Option<f64>);
+        let tiles: Vec<Tile> = vec![
             (
                 "Índice UV".into(),
                 f0(cur.uv_index),
                 uv_label(cur.uv_index).into(),
                 Dial::Uv(cur.uv_index),
+                "uv",
+                Some(cur.uv_index),
             ),
             (
                 "Humedad".into(),
                 format!("{} %", cur.humidity),
                 format!("Punto de rocío {}°", f0(cur.dew_point)),
                 Dial::Humidity(cur.humidity),
+                "humidity",
+                Some(cur.humidity as f64),
             ),
             (
                 "Sensación real".into(),
                 format!("{}°", f0(cur.apparent_temperature)),
                 note.into(),
                 Dial::Feels(cur.apparent_temperature),
+                "feels",
+                Some(cur.apparent_temperature),
             ),
             (
                 wind_name(cur.wind_direction).into(),
                 format!("{} km/h", f0(cur.wind_speed)),
                 format!("Rachas {} km/h", f0(cur.wind_gusts)),
                 Dial::Wind(cur.wind_direction),
+                "wind",
+                Some(cur.wind_speed),
             ),
             (
                 sun_title.into(),
                 sun_time.into(),
                 format!("{} – {}", &d.sunrise[0][11..], &d.sunset[0][11..]),
                 Dial::Sun(daytime.then(|| (now - rise) / (set - rise))),
+                "sun",
+                None,
             ),
             (
                 "Presión".into(),
                 f0(cur.pressure),
                 trend.map_or("hPa".into(), |t| format!("{t} · hPa")),
                 Dial::Pressure(cur.pressure),
+                "pressure",
+                Some(cur.pressure),
             ),
         ];
-        let tile = |(title, value, caption, dial): (String, String, String, Dial)| -> Element<'a, Msg> {
+        let tile = |(title, value, caption, dial, topic, reading): Tile| -> Element<'a, Msg> {
             card(
                 p,
                 None,
                 None,
                 column![
-                    text(title).size(13).color(p.muted).width(Fill),
-                    canvas(art::Gauge { dial, palette: p }).width(Fill).height(72),
+                    row![
+                        text(title).size(13).color(p.muted).width(Fill),
+                        info_button(p, topic, reading)
+                    ]
+                    .align_y(Alignment::Center)
+                    .height(20),
+                    canvas(art::Gauge { dial, palette: p })
+                        .width(Fill)
+                        .height(72),
                     text(value).size(24).font(MEDIUM),
                     text(caption).size(12).color(p.muted),
                 ]
@@ -1588,13 +1704,9 @@ impl App {
             )
         };
         let mut tiles = tiles.into_iter();
-        column((0..2).map(|_| {
-            row(tiles.by_ref().take(3).map(tile))
-                .spacing(14)
-                .into()
-        }))
-        .spacing(14)
-        .into()
+        column((0..2).map(|_| row(tiles.by_ref().take(3).map(tile)).spacing(14).into()))
+            .spacing(14)
+            .into()
     }
 
     // 24 columns of 64 px: hour + icon, the temperature line, then rain chance + wind.
@@ -1941,7 +2053,7 @@ impl App {
         let controls = column![
             map_button(p, lucide(L_PLUS, 18.0, p.fg), Msg::ZoomBy(1.0)),
             map_button(p, lucide(L_MINUS, 18.0, p.fg), Msg::ZoomBy(-1.0)),
-            map_button(p, lucide(L_NAV, 16.0, p.fg), Msg::Recenter),
+            map_button(p, lucide(L_LOCATE, 18.0, p.fg), Msg::Recenter),
         ]
         .spacing(6);
         let overlay = column![
@@ -2155,6 +2267,10 @@ const L_EYE: &str = r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1
 const L_CHEVRON: &str = r#"<path d="m6 9 6 6 6-6"/>"#;
 const L_CHEVRON_UP: &str = r#"<path d="m18 15-6-6-6 6"/>"#;
 const L_NAV: &str = r#"<path d="M5.43 20.9a1 1 0 0 1-1.36-1.28l7-17a1 1 0 0 1 1.85 0l7 17a1 1 0 0 1-1.35 1.28l-5.28-2.5a3 3 0 0 0-2.58 0z"/>"#;
+const L_LOCATE: &str = r#"<path d="M2 12h3"/><path d="M19 12h3"/><path d="M12 2v3"/><path d="M12 19v3"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>"#;
+const L_INFO: &str =
+    r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>"#;
+const L_X: &str = r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#;
 const L_PLUS: &str = r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#;
 const L_MINUS: &str = r#"<path d="M5 12h14"/>"#;
 
@@ -2272,6 +2388,136 @@ fn map_button<'a>(p: Palette, glyph: Element<'a, Msg>, msg: Msg) -> Element<'a, 
         .into()
 }
 
+// Small "i" next to a measurement; opens its glossary sheet (web: InfoButton.svelte).
+fn info_button<'a>(p: Palette, topic: &'static str, reading: Option<f64>) -> Element<'a, Msg> {
+    button(lucide(L_INFO, 15.0, p.muted))
+        .padding(4)
+        .style(move |_, s| button::Style {
+            background: matches!(s, button::Status::Hovered | button::Status::Pressed)
+                .then(|| tint(p.fg, 0.1).into()),
+            text_color: p.fg,
+            border: Border {
+                radius: 12.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .on_press(Msg::Info(Some((topic, reading))))
+        .into()
+}
+
+// What a measurement means, how it's measured and what each range indicates; the current range is marked.
+fn info_sheet<'a>(p: Palette, topic: &'static str, reading: Option<f64>) -> Element<'a, Msg> {
+    let t = glossary::topic(topic);
+    let now = t.band_index(reading);
+    let heading = |s: &'a str| text(s).size(13).font(BOLD).color(p.accent);
+    let close = button(lucide(L_X, 18.0, p.fg))
+        .padding(4)
+        .style(move |_, s| button::Style {
+            background: matches!(s, button::Status::Hovered | button::Status::Pressed)
+                .then(|| tint(p.fg, 0.1).into()),
+            text_color: p.fg,
+            border: Border {
+                radius: 14.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .on_press(Msg::Info(None));
+    let mut col = column![
+        row![text(t.title).size(20).font(BOLD).width(Fill), close].align_y(Alignment::Center),
+        text(t.what).size(14),
+        column![heading("Cómo se mide"), text(t.how).size(13).color(p.muted)].spacing(4),
+    ]
+    .spacing(16);
+    if !t.bands.is_empty() {
+        let rows = t.bands.iter().enumerate().map(|(i, b)| {
+            let here = now == Some(i);
+            let mut label = row![text(b.label).size(14).font(MEDIUM)]
+                .spacing(8)
+                .align_y(Alignment::Center);
+            if here {
+                label = label.push(
+                    container(text("Ahora").size(10).font(BOLD).color(rgb(0x0F172A)))
+                        .padding([1, 6])
+                        .style(|_| container::Style {
+                            background: Some(rgb(0xFBBF24).into()),
+                            border: Border {
+                                radius: 8.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }),
+                );
+            }
+            let mut line = row![].spacing(12);
+            if let Some(c) = b.color {
+                line = line.push(container(space()).width(12).height(12).style(move |_| {
+                    container::Style {
+                        background: Some(rgb(c).into()),
+                        border: Border {
+                            radius: 6.0.into(),
+                            color: p.faint,
+                            width: 1.0,
+                        },
+                        ..Default::default()
+                    }
+                }));
+            }
+            line = line.push(
+                column![
+                    row![label.width(Fill), text(b.range).size(12).color(p.muted)]
+                        .align_y(Alignment::Center),
+                    text(b.detail).size(12).color(p.muted),
+                ]
+                .spacing(2),
+            );
+            container(line)
+                .padding([8, 12])
+                .width(Fill)
+                .style(move |_| container::Style {
+                    background: here.then(|| tint(p.fg, 0.06).into()),
+                    border: Border {
+                        radius: 12.0.into(),
+                        color: if here {
+                            tint(p.fg, 0.15)
+                        } else {
+                            Color::TRANSPARENT
+                        },
+                        width: 1.0,
+                    },
+                    ..Default::default()
+                })
+                .into()
+        });
+        col = col.push(column![heading("Qué indica")].extend(rows).spacing(4));
+    }
+    if let Some(note) = t.note {
+        col = col
+            .push(rule::horizontal(1))
+            .push(text(note).size(12).color(p.muted));
+    }
+    container(scrollable(container(col).padding(22)).style(quiet_scroll(p)))
+        .width(460)
+        .max_height(640)
+        .style(move |_| container::Style {
+            background: Some(p.gradient[1].into()),
+            text_color: Some(p.fg),
+            border: Border {
+                radius: 18.0.into(),
+                color: p.faint,
+                width: 1.0,
+            },
+            shadow: iced::Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.3),
+                offset: iced::Vector::new(0.0, 12.0),
+                blur_radius: 32.0,
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
 fn prob<'a>(p: Palette, prob: i32) -> Element<'a, Msg> {
     let color = if prob > 0 { p.accent } else { tint(p.fg, 0.4) };
     row![
@@ -2282,7 +2528,14 @@ fn prob<'a>(p: Palette, prob: i32) -> Element<'a, Msg> {
     .into()
 }
 
-fn condition<'a>(p: Palette, icon_name: &str, label: &'a str, value: String) -> Element<'a, Msg> {
+fn condition<'a>(
+    p: Palette,
+    icon_name: &str,
+    label: &'a str,
+    value: String,
+    topic: &'static str,
+    reading: f64,
+) -> Element<'a, Msg> {
     let glyph = if icon_name == "eye" {
         lucide(L_EYE, 22.0, rgb(0x0EA5E9))
     } else {
@@ -2303,6 +2556,7 @@ fn condition<'a>(p: Palette, icon_name: &str, label: &'a str, value: String) -> 
             text(label).size(12).color(p.muted),
             text(value).font(MEDIUM)
         ],
+        info_button(p, topic, Some(reading)),
     ]
     .spacing(10)
     .align_y(Alignment::Center)
