@@ -35,6 +35,9 @@ class NotifyJob : JobService() {
     companion object {
         private const val ID = 1001
 
+        // The server sends the notices now (Push.kt): checking here too would show each one twice.
+        fun cancel(c: Context) = c.getSystemService(JobScheduler::class.java).cancel(ID)
+
         // Idempotent: an already scheduled job with the same id and period is kept.
         fun schedule(c: Context) {
             val js = c.getSystemService(JobScheduler::class.java)

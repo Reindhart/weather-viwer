@@ -28,3 +28,8 @@ fun loadCoords(): Coords? = loadText("coords")?.split(';', limit = 3)?.let { p -
 // System notifications (Android: NotificationManager; iOS: not yet). Asking is a no-op once granted.
 expect fun requestNotifications(onGranted: () -> Unit = {})
 expect fun postNotification(key: String, text: String)
+
+// Server push (Push.kt): this device's FCM token, null without Google Play services; and whether the server now
+// sends the notices, so the periodic local check can stop (Android: NotifyJob).
+expect suspend fun pushToken(): String?
+expect fun setServerPush(active: Boolean)

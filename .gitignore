@@ -1,3 +1,5 @@
 CLAUDE.md
 ToDo/
 graphify-out/
+# Firebase service account (secret): lives in Koyeb as FCM_SERVICE_ACCOUNT
+*-firebase-adminsdk-*.json

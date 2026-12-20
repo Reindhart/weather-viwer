@@ -36,9 +36,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        initPlatform(this)
+        installPush(this)
         tab = tabOf(intent)
-        NotifyJob.schedule(this)
+        // Until the server confirms it sends the notices (App's syncPush), the phone checks every 15 min.
+        if (loadText("push-token").isNullOrBlank()) NotifyJob.schedule(this)
         // Asked only when the user turns a notification on (Android 13+ needs it at run time).
         notificationPermissionHook = { onResult ->
             if (Build.VERSION.SDK_INT >= 33) {

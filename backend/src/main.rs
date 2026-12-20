@@ -41,6 +41,7 @@ struct AppState {
     owm_key: Option<String>,
     db: Option<sqlx::PgPool>,
     vapid_public: Option<String>,
+    fcm: Option<Arc<push::Fcm>>,
 }
 
 // In-process cache in front of Redis: hot keys stop costing Redis bandwidth (Upstash free tier: 10 GB/month).
@@ -811,6 +812,24 @@ async fn main() {
                 .and_then(|o| o.to_str().ok().map(str::to_string))
         })
         .unwrap_or_else(|| "https://localhost".into());
+    // The service-account JSON Firebase gives out, on one line; without it Android devices get no push.
+    let fcm = std::env::var("FCM_SERVICE_ACCOUNT")
+        .ok()
+        .filter(|j| !j.trim().is_empty())
+        .and_then(|j| {
+            // Raw JSON, or the same JSON in base64: panels and .env files tend to mangle the quotes.
+            let j = match j.trim().starts_with('{') {
+                true => j,
+                false => <base64ct::Base64 as base64ct::Encoding>::decode_vec(j.trim())
+                    .ok()
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .unwrap_or(j),
+            };
+            push::Fcm::from_json(&j)
+                .inspect_err(|e| tracing::error!("FCM_SERVICE_ACCOUNT inválida: {e}"))
+                .ok()
+        })
+        .map(Arc::new);
     if std::env::args().nth(1).as_deref() == Some("push-test") {
         if prefix == "PROD" {
             panic!("push-test solo corre en desarrollo");
@@ -822,7 +841,7 @@ async fn main() {
             .await
             .unwrap_or_else(|e| panic!("no se pudo conectar a DEV_POSTGRES_URL: {e}"));
         let vapid = vapid.expect("VAPID_PRIVATE_KEY no definida");
-        return push::send_test(&http, &db, &vapid, &contact).await;
+        return push::send_test(&http, &db, &vapid, fcm.as_deref(), &contact).await;
     }
     // Bind first: the platform's health check sees the port open while Redis is still connecting.
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
@@ -881,6 +900,7 @@ async fn main() {
         owm_key,
         db,
         vapid_public,
+        fcm,
     };
     match (state.db.clone(), vapid, state.vapid_public.is_some()) {
         (Some(db), Some(vapid), true) => {

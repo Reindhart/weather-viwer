@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use web_push_native::jwt_simple::algorithms::{
-    ECDSAP256KeyPairLike, ECDSAP256PublicKeyLike, ES256KeyPair,
+    ECDSAP256KeyPairLike, ECDSAP256PublicKeyLike, ES256KeyPair, RS256KeyPair, RSAKeyPairLike,
 };
 use web_push_native::jwt_simple::claims::Claims;
 use web_push_native::{Auth, WebPushBuilder, p256::PublicKey};
@@ -137,11 +137,13 @@ pub struct Keys {
     auth: String,
 }
 
-/// `PushSubscription.toJSON()` from the browser plus where and what to notify.
+/// `PushSubscription.toJSON()` from the browser plus where and what to notify. The Android app sends
+/// `platform: "android"` with its FCM token as `endpoint` and no `keys`.
 #[derive(Deserialize)]
 pub struct Subscribe {
     endpoint: String,
-    keys: Keys,
+    keys: Option<Keys>,
+    platform: Option<String>,
     lat: f64,
     lon: f64,
     kinds: Vec<String>,
@@ -150,9 +152,10 @@ pub struct Subscribe {
 
 #[derive(Debug, PartialEq)]
 struct Valid {
+    platform: &'static str,
     endpoint: String,
-    p256dh: String,
-    auth: String,
+    p256dh: Option<String>,
+    auth: Option<String>,
     cell_lat: f32,
     cell_lon: f32,
     kinds: Vec<String>,
@@ -183,13 +186,33 @@ fn key_ok(k: &str, max: usize) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'=')
 }
 
+// An FCM registration token: letters, digits, `-`, `_` and `:`. It only ever goes inside the body of a call to
+// FCM's fixed URL, so unlike a Web Push endpoint it can't make the server reach an arbitrary host.
+fn fcm_token_ok(t: &str) -> bool {
+    (20..=1024).contains(&t.len())
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+}
+
 fn validate(s: Subscribe) -> Result<Valid, &'static str> {
-    if s.endpoint.len() > 1024 || !push_url_ok(&s.endpoint) {
-        return Err("endpoint de notificaciones no válido");
-    }
-    if !key_ok(&s.keys.p256dh, 256) || !key_ok(&s.keys.auth, 64) {
-        return Err("llaves de notificaciones no válidas");
-    }
+    let (platform, p256dh, auth) = match (s.platform.as_deref(), s.keys) {
+        (None | Some("web"), Some(k)) => {
+            if s.endpoint.len() > 1024 || !push_url_ok(&s.endpoint) {
+                return Err("endpoint de notificaciones no válido");
+            }
+            if !key_ok(&k.p256dh, 256) || !key_ok(&k.auth, 64) {
+                return Err("llaves de notificaciones no válidas");
+            }
+            ("web", Some(k.p256dh), Some(k.auth))
+        }
+        (Some("android"), None) => {
+            if !fcm_token_ok(&s.endpoint) {
+                return Err("token de notificaciones no válido");
+            }
+            ("android", None, None)
+        }
+        _ => return Err("plataforma de notificaciones no válida"),
+    };
     if !(s.lat.is_finite() && s.lon.is_finite())
         || !(-90.0..=90.0).contains(&s.lat)
         || !(-180.0..=180.0).contains(&s.lon)
@@ -211,9 +234,10 @@ fn validate(s: Subscribe) -> Result<Valid, &'static str> {
         None
     };
     Ok(Valid {
+        platform,
         endpoint: s.endpoint,
-        p256dh: s.keys.p256dh,
-        auth: s.keys.auth,
+        p256dh,
+        auth,
         cell_lat: cell(s.lat),
         cell_lon: cell(s.lon),
         kinds,
@@ -252,6 +276,9 @@ pub async fn subscribe(
 ) -> Result<StatusCode, ApiError> {
     let db = s.db.as_ref().ok_or_else(unavailable)?;
     let v = validate(body).map_err(|m| (StatusCode::BAD_REQUEST, m.to_string()))?;
+    if v.platform == "android" && s.fcm.is_none() {
+        return Err(unavailable());
+    }
     let mut tx = db.begin().await.map_err(db_error)?;
     // Lock the row so two concurrent calls from the same endpoint can't both read the old count.
     let seen = sqlx::query_as::<_, (String, i16, f64, f64)>(
@@ -278,7 +305,7 @@ pub async fn subscribe(
     let done = sqlx::query(
         "INSERT INTO push_subscriptions
             (platform, endpoint, p256dh, auth, cell_lat, cell_lon, kinds, radius_km, status, changes)
-         SELECT 'web', $1, $2, $3, $4, $5, $6, $7, $8, $9
+         SELECT $13::text, $1, $2, $3, $4, $5, $6, $7, $8, $9
          WHERE (SELECT count(*) FROM push_subscriptions) < $10
             OR EXISTS (SELECT 1 FROM push_subscriptions WHERE endpoint = $1)
          ON CONFLICT (endpoint) DO UPDATE SET
@@ -300,6 +327,7 @@ pub async fn subscribe(
     .bind(MAX_SUBSCRIPTIONS)
     .bind(next.new_window)
     .bind(next.status_changed)
+    .bind(v.platform)
     .execute(&mut *tx)
     .await
     .map_err(db_error)?;
@@ -382,9 +410,10 @@ const HOURLY: &str = "temperature_2m,relative_humidity_2m,apparent_temperature,p
 
 struct Target {
     id: i64,
+    platform: String,
     endpoint: String,
-    p256dh: String,
-    auth: String,
+    p256dh: Option<String>,
+    auth: Option<String>,
     kinds: Vec<String>,
     radius_km: Option<i16>,
     sent: HashMap<String, i64>,
@@ -430,7 +459,8 @@ async fn load_targets(db: &sqlx::PgPool) -> Result<BTreeMap<(i32, i32), Vec<Targ
             i64,
             String,
             String,
-            String,
+            Option<String>,
+            Option<String>,
             f32,
             f32,
             Vec<String>,
@@ -438,17 +468,18 @@ async fn load_targets(db: &sqlx::PgPool) -> Result<BTreeMap<(i32, i32), Vec<Targ
             String,
         ),
     >(
-        "SELECT id, endpoint, p256dh, auth, cell_lat, cell_lon, kinds, radius_km, sent::text
+        "SELECT id, platform, endpoint, p256dh, auth, cell_lat, cell_lon, kinds, radius_km, sent::text
          FROM push_subscriptions WHERE status <> 'bot'",
     )
     .fetch_all(db)
     .await?;
     let mut cells: BTreeMap<(i32, i32), Vec<Target>> = BTreeMap::new();
-    for (id, endpoint, p256dh, auth, lat, lon, kinds, radius_km, sent) in rows {
+    for (id, platform, endpoint, p256dh, auth, lat, lon, kinds, radius_km, sent) in rows {
         // Cells are multiples of 0.25°: count in quarters so the map key isn't a float.
         let key = ((lat * 4.0).round() as i32, (lon * 4.0).round() as i32);
         cells.entry(key).or_default().push(Target {
             id,
+            platform,
             endpoint,
             p256dh,
             auth,
@@ -555,7 +586,7 @@ async fn send_round(
                 if now - t.sent.get(&a.key).copied().unwrap_or(0) < ttl {
                     continue;
                 }
-                match deliver(&state.http, vapid, contact, &t, &a).await {
+                match deliver(&state.http, vapid, state.fcm.as_deref(), contact, &t, &a).await {
                     // A gone endpoint (the browser unsubscribed) counts as sent so it isn't retried every
                     // round. shortcut: the row stays until the 60-day purge, as the privacy notice says;
                     // delete it here instead if that notice changes.
@@ -598,8 +629,144 @@ async fn ring(state: &AppState, lat: f64, lon: f64, km: i16) -> Option<Alert> {
     alerts::nearby(&points, km)
 }
 
-/// Encrypts `a` for the browser (RFC 8291), signs with VAPID and POSTs it to its push service.
+/// Firebase Cloud Messaging for the Android app: a Google service account (FCM_SERVICE_ACCOUNT, the JSON
+/// Firebase gives out) signs a short-lived token that authorizes each send.
+pub struct Fcm {
+    project: String,
+    email: String,
+    key: RS256KeyPair,
+    token: tokio::sync::Mutex<Option<(String, i64)>>, // access token and when it expires (epoch s)
+}
+
+impl Fcm {
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        let v: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let field = |k: &str| {
+            v[k].as_str()
+                .map(str::to_string)
+                .ok_or_else(|| format!("falta {k}"))
+        };
+        Ok(Self {
+            project: field("project_id")?,
+            email: field("client_email")?,
+            key: RS256KeyPair::from_pem(&field("private_key")?).map_err(|e| e.to_string())?,
+            token: Default::default(),
+        })
+    }
+
+    async fn access_token(&self, http: &reqwest::Client) -> Result<String, String> {
+        let mut cached = self.token.lock().await;
+        if let Some((t, exp)) = &*cached
+            && *exp - unix_now() > 60
+        {
+            return Ok(t.clone());
+        }
+        #[derive(serde::Serialize, Deserialize)]
+        struct Scope {
+            scope: String,
+        }
+        let mut claims = Claims::with_custom_claims(
+            Scope {
+                scope: "https://www.googleapis.com/auth/firebase.messaging".into(),
+            },
+            Duration::from_secs(3_600).into(),
+        )
+        .with_issuer(&self.email)
+        .with_audience("https://oauth2.googleapis.com/token");
+        // Same clock skew trade-off as the VAPID token: back-date iat, and drop nbf (Google needs neither).
+        claims.issued_at = claims.issued_at.map(|t| {
+            t - web_push_native::jwt_simple::reexports::coarsetime::Duration::from_secs(60)
+        });
+        claims.invalid_before = None;
+        let jwt = self.key.sign(claims).map_err(|e| e.to_string())?;
+        let r = http
+            .post("https://oauth2.googleapis.com/token")
+            .header(
+                axum::http::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            // A JWT is base64url and dots, so it needs no escaping (and reqwest's `form` feature stays off).
+            .body(format!(
+                "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={jwt}"
+            ))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("OAuth {}", r.status()));
+        }
+        let body: Value = r.json().await.map_err(|e| e.to_string())?;
+        let token = body["access_token"]
+            .as_str()
+            .ok_or("OAuth sin access_token")?
+            .to_string();
+        let ttl = body["expires_in"].as_i64().unwrap_or(3_000);
+        *cached = Some((token.clone(), unix_now() + ttl));
+        Ok(token)
+    }
+}
+
+/// Data-only message with high priority: the app builds the notification itself (same look as its local ones).
+async fn deliver_fcm(http: &reqwest::Client, fcm: Option<&Fcm>, t: &Target, a: &Alert) -> Outcome {
+    let Some(fcm) = fcm else {
+        return Outcome::Failed;
+    };
+    let token = match fcm.access_token(http).await {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::warn!("push: sin token de FCM: {e}");
+            return Outcome::Failed;
+        }
+    };
+    let body = json!({ "message": {
+        "token": t.endpoint,
+        "data": { "body": a.body, "tag": a.key },
+        "android": { "priority": "HIGH", "ttl": format!("{}s", PUSH_TTL.as_secs()) },
+    }});
+    let url = format!(
+        "https://fcm.googleapis.com/v1/projects/{}/messages:send",
+        fcm.project
+    );
+    match http.post(url).bearer_auth(token).json(&body).send().await {
+        Ok(r) if r.status().is_success() => Outcome::Sent,
+        // 404 UNREGISTERED: the app was uninstalled or its token rotated. 400 INVALID_ARGUMENT: a made-up token.
+        Ok(r) if matches!(r.status().as_u16(), 400 | 404) => Outcome::Gone,
+        Ok(r) => {
+            let status = r.status();
+            let why: String = r
+                .text()
+                .await
+                .unwrap_or_default()
+                .chars()
+                .take(200)
+                .collect();
+            tracing::warn!("push: FCM respondió {status} (suscripción {}): {why}", t.id);
+            Outcome::Failed
+        }
+        Err(e) => {
+            tracing::warn!("push: envío a FCM fallido (suscripción {}): {e}", t.id);
+            Outcome::Failed
+        }
+    }
+}
+
 async fn deliver(
+    http: &reqwest::Client,
+    vapid: &ES256KeyPair,
+    fcm: Option<&Fcm>,
+    contact: &str,
+    t: &Target,
+    a: &Alert,
+) -> Outcome {
+    if t.platform == "android" {
+        deliver_fcm(http, fcm, t, a).await
+    } else {
+        deliver_web(http, vapid, contact, t, a).await
+    }
+}
+
+/// Encrypts `a` for the browser (RFC 8291), signs with VAPID and POSTs it to its push service.
+async fn deliver_web(
     http: &reqwest::Client,
     vapid: &ES256KeyPair,
     contact: &str,
@@ -612,8 +779,10 @@ async fn deliver(
             .endpoint
             .parse::<axum::http::Uri>()
             .map_err(|e| e.to_string())?;
-        let ua_public = PublicKey::from_sec1_bytes(&b64(&t.p256dh)?).map_err(|e| e.to_string())?;
-        let auth = Auth::try_from(b64(&t.auth)?.as_slice()).map_err(|e| e.to_string())?;
+        let keys = t.p256dh.as_deref().zip(t.auth.as_deref());
+        let (p256dh, auth) = keys.ok_or("sin llaves")?;
+        let ua_public = PublicKey::from_sec1_bytes(&b64(p256dh)?).map_err(|e| e.to_string())?;
+        let auth = Auth::try_from(b64(auth)?.as_slice()).map_err(|e| e.to_string())?;
         let audience = format!(
             "{}://{}",
             endpoint.scheme_str().unwrap_or("https"),
@@ -680,6 +849,7 @@ pub async fn send_test(
     http: &reqwest::Client,
     db: &sqlx::PgPool,
     vapid: &ES256KeyPair,
+    fcm: Option<&Fcm>,
     contact: &str,
 ) {
     let cells = load_targets(db)
@@ -690,7 +860,7 @@ pub async fn send_test(
         body: "Prueba de avisos en tiempo real.".into(),
     };
     for t in cells.values().flatten() {
-        let r = match deliver(http, vapid, contact, t, &a).await {
+        let r = match deliver(http, vapid, fcm, contact, t, &a).await {
             Outcome::Sent => "enviado",
             Outcome::Gone => "ya no existe",
             Outcome::Failed => "falló",
@@ -706,10 +876,11 @@ mod tests {
     fn sub(endpoint: &str, lat: f64, kinds: &[&str]) -> Subscribe {
         Subscribe {
             endpoint: endpoint.into(),
-            keys: Keys {
+            platform: None,
+            keys: Some(Keys {
                 p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM".into(),
                 auth: "tBHItJI5svbpez7KI4CCXg".into(),
-            },
+            }),
             lat,
             lon: -103.39,
             kinds: kinds.iter().map(|k| k.to_string()).collect(),
@@ -756,8 +927,29 @@ mod tests {
         assert!(validate(sub(FCM, 0.0, &[])).is_err());
         assert!(validate(sub(FCM, 0.0, &["air", "rain-start"])).is_err());
         let mut s = sub(FCM, 0.0, &["air"]);
-        s.keys.auth = "no/slash+".into();
+        s.keys.as_mut().unwrap().auth = "no/slash+".into();
         assert!(validate(s).is_err());
+    }
+
+    #[test]
+    fn android_registers_with_a_token_and_no_keys() {
+        let android = |endpoint: &str, keys: bool| {
+            let mut s = sub(endpoint, 20.7, &["uv"]);
+            s.platform = Some("android".into());
+            if !keys {
+                s.keys = None;
+            }
+            validate(s)
+        };
+        let token = "dQw4w9WgXcQ:APA91bHun4MxP5egoKMwt2KZFBaFUH-1RYqx";
+        let v = android(token, false).unwrap();
+        assert_eq!((v.platform, v.p256dh), ("android", None));
+        assert!(android(token, true).is_err()); // a token with web keys is neither
+        assert!(android("https://fcm.googleapis.com/fcm/send/abc", false).is_err());
+        assert!(android("short", false).is_err());
+        let mut web = sub(FCM, 0.0, &["air"]);
+        web.keys = None;
+        assert!(validate(web).is_err()); // a browser must send its keys
     }
 
     #[test]

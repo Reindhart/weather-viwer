@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -110,6 +111,13 @@ fun App(coords: Coords? = null, startTab: Tab? = null, onTheme: (Theme) -> Unit 
     DisposableEffect(Unit) { onDispose { http.close() } }
     var settings by remember { mutableStateOf(Settings.decode(loadText("settings"))) }
     LaunchedEffect(place) { saveCoords(place) }
+    // Server push follows the switches, the consent and the ~25 km cell. The pause lets a burst of taps cost one
+    // request (the backend flags 6 changes in 30 s, push.rs BURST).
+    val cell = pushCell(place)
+    LaunchedEffect(settings.notify, PushConsent.accepted, cell) {
+        delay(3_000)
+        setServerPush(syncPush(http, place, settings.notify))
+    }
     var forecast by remember { mutableStateOf<Forecast?>(null) }
     var astro by remember { mutableStateOf<Astro?>(null) }
     var storms by remember { mutableStateOf(emptyList<Storm>()) }
@@ -668,11 +676,17 @@ private fun shortDate(iso: String): String {
 private fun SettingsSheet(st: Settings, onSettings: (Settings) -> Unit, onDismiss: () -> Unit) {
     val p = LocalPalette.current
     val s = st.notify
+    var asking by remember { mutableStateOf(false) }
     fun onChange(n: NotifySettings) {
         // The first switch turned on asks for the system permission (Android 13+); the rest just save.
-        if (n.any && !s.any) requestNotifications()
+        if (n.any && !s.any) {
+            requestNotifications()
+            // Real-time notices need an answer to the privacy notice; "no" keeps them on the phone.
+            if (PushConsent.accepted == null) asking = true
+        }
         onSettings(st.copy(notify = n))
     }
+    if (asking) PrivacyDialog { ok -> PushConsent.set(ok); asking = false }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Text("Ajustes", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
@@ -709,8 +723,14 @@ private fun SettingsSheet(st: Settings, onSettings: (Settings) -> Unit, onDismis
                 val (title, desc) = HEALTH_LABELS.getValue(id)
                 ToggleRow(title, desc, id in s.health) { on -> onChange(s.copy(health = if (on) s.health + id else s.health - id)) }
             }
+            Section("Tiempo real")
+            ToggleRow(
+                "Avisos desde el servidor",
+                "Te llegan aunque la app esté cerrada, sin esperar la revisión del teléfono. Guarda tu zona aproximada (~25 km) y los avisos que elegiste.",
+                PushConsent.accepted == true,
+            ) { on -> if (on) asking = true else PushConsent.set(false) }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Se revisa cada 15 min, también con la app cerrada.", style = MaterialTheme.typography.bodySmall, color = p.muted, modifier = Modifier.weight(1f))
+                Text(if (PushConsent.accepted == true) "Los avisos llegan desde el servidor; si no, el teléfono revisa cada 15 min." else "Se revisa cada 15 min, también con la app cerrada.", style = MaterialTheme.typography.bodySmall, color = p.muted, modifier = Modifier.weight(1f))
                 // Test button only in debug builds (the ones that talk to the local backend).
                 if (isDebugBuild()) {
                     TextButton(onClick = { requestNotifications { postNotification("test", "Así se verán los avisos del clima.") } }) { Text("Probar") }
@@ -729,6 +749,41 @@ private fun SettingsSheet(st: Settings, onSettings: (Settings) -> Unit, onDismis
             )
         }
     }
+}
+
+// The privacy notice for real-time notices. Keep it true to the backend (push.rs, migrations/); when what it stores
+// changes, bump PUSH_PRIVACY_VERSION (Push.kt) so everyone is asked again. Web twin: web/src/lib/PrivacyNotice.svelte.
+@Composable
+private fun PrivacyDialog(onAnswer: (Boolean) -> Unit) {
+    AlertDialog(
+        onDismissRequest = { onAnswer(false) },
+        title = { Text("Avisos en tiempo real") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Para avisarte aunque la app esté cerrada, el servidor guarda estos datos:", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "• La dirección de notificaciones de tu teléfono (un código de Firebase de Google); no revela quién eres.\n" +
+                        "• Tu zona aproximada: coordenadas redondeadas a un cuadro de unos 25 km, nunca tu ubicación exacta.\n" +
+                        "• Qué avisos activaste y el radio de lluvia.\n" +
+                        "• Fechas de registro y última visita, y cuántas veces cambias los avisos en poco tiempo, para detectar abusos.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "No pedimos nombre, correo ni teléfono, y no guardamos tu IP. Solo se usan para revisar el pronóstico de tu zona y enviarte " +
+                        "lo que activaste: no se venden ni se usan para publicidad. Se guardan con nuestros proveedores (Koyeb y Neon) y los avisos " +
+                        "viajan por Firebase Cloud Messaging, de Google.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "Si no aceptas, no guardamos nada: los avisos siguen llegando, pero el teléfono los revisa cada 15 minutos. Puedes cambiar de " +
+                        "decisión en Ajustes; al desactivarlos borramos tu registro, y sin actividad se borra solo a los 60 días.",
+                    style = MaterialTheme.typography.bodySmall, color = LocalPalette.current.muted,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onAnswer(true) }) { Text("Aceptar") } },
+        dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text("No, solo en el teléfono") } },
+    )
 }
 
 // A labeled row of chips, one selected (units, theme).

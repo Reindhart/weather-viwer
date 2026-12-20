@@ -31,6 +31,14 @@
             android:name=".NotifyJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- Real-time notices from the server (Firebase Cloud Messaging). -->
+        <service
+            android:name=".PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
         <!-- Home-screen widgets (widget/Widgets.kt). The app pings them after each forecast. -->
         <receiver
             android:name=".widget.ForecastWidget"

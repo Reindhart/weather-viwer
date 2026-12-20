@@ -17,6 +17,7 @@ captures
 !*.xcworkspace/contents.xcworkspacedata
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
+androidApp/google-services.json
 
 # Release signing: key and passwords never go in the repo
 keystore.properties

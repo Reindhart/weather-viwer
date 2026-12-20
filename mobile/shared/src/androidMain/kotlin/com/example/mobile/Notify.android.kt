@@ -28,6 +28,16 @@ actual fun requestNotifications(onGranted: () -> Unit) {
     notificationPermissionHook?.invoke { granted -> if (granted) onGranted() }
 }
 
+// Set by :androidApp (the shared module can't see Firebase or NotifyJob), see installPush.
+var pushTokenHook: (suspend () -> String?)? = null
+var serverPushHook: ((Boolean) -> Unit)? = null
+
+actual suspend fun pushToken(): String? = runCatching { pushTokenHook?.invoke() }.getOrNull()
+
+actual fun setServerPush(active: Boolean) {
+    serverPushHook?.invoke(active)
+}
+
 private fun Context.allowed() =
     Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 

@@ -29,3 +29,5 @@ actual fun isDebugBuild(): Boolean = false
 // shortcut: iOS has no notifications yet (UNUserNotificationCenter), add them with the iOS app.
 actual fun requestNotifications(onGranted: () -> Unit) = Unit
 actual fun postNotification(key: String, text: String) = Unit
+actual suspend fun pushToken(): String? = null
+actual fun setServerPush(active: Boolean) = Unit
