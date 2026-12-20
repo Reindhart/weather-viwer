@@ -6,6 +6,7 @@
 		Eye,
 		MapPin,
 		Moon,
+		SlidersHorizontal,
 		Sun,
 		SunMoon as SunMoonIcon
 	} from '@lucide/svelte';
@@ -20,6 +21,17 @@
 	import Penguin from '#lib/Penguin.svelte';
 	import SunMoon from '#lib/SunMoon.svelte';
 	import NotificationsDialog from '#lib/NotificationsDialog.svelte';
+	import UnitsDialog from '#lib/UnitsDialog.svelte';
+	import {
+		TEMP_UNITS,
+		WIND_UNITS,
+		deg,
+		loadUnits,
+		pressureText,
+		t as toTemp,
+		windText,
+		windValue
+	} from '#lib/units.ts';
 	import {
 		ensurePermission,
 		loadConsent,
@@ -72,6 +84,8 @@
 	let data = $state<any>();
 	let error = $state('');
 	let notify = $state(loadSettings());
+	let units = $state(loadUnits());
+	let unitsDialog: UnitsDialog;
 	let storms = $state<Storm[]>([]);
 	let notifications: NotificationsDialog;
 	// Keeps this browser's Web Push registration in step with the switches and a ~25 km cell (the exact
@@ -239,20 +253,20 @@
 			const i = start + k;
 			return {
 				time: k === 0 ? 'Ahora' : t.slice(11, 16),
-				temp: Math.round(h.temperature_2m[i]),
-				feels: Math.round(h.apparent_temperature[i]),
+				temp: toTemp(units, h.temperature_2m[i]),
+				feels: toTemp(units, h.apparent_temperature[i]),
 				prob: h.precipitation_probability[i],
 				humidity: h.relative_humidity_2m[i],
 				precip: h.precipitation[i],
 				sky: sky(h.weather_code[i], !!h.is_day[i]),
 				visibility: h.visibility[i] / 1000,
-				pressure: Math.round(h.pressure_msl[i]),
+				pressure: pressureText(units, h.pressure_msl[i]),
 				windDeg: h.wind_direction_10m[i],
-				windKmh: Math.round(h.wind_speed_10m[i]),
-				wind: `${windDir(h.wind_direction_10m[i])} ${Math.round(h.wind_speed_10m[i])} km/h`,
-				gusts: Math.round(h.wind_gusts_10m[i]),
+				windSpeed: windValue(units, h.wind_speed_10m[i]),
+				wind: `${windDir(h.wind_direction_10m[i])} ${windText(units, h.wind_speed_10m[i])}`,
+				gusts: windText(units, h.wind_gusts_10m[i]),
 				uv: h.uv_index[i],
-				dew: Math.round(h.dew_point_2m[i])
+				dew: toTemp(units, h.dew_point_2m[i])
 			};
 		});
 	});
@@ -270,13 +284,13 @@
 						date: date.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit' }),
 						sky: sky(d.weather_code[i]),
 						night: sky(d.weather_code[i], false),
-						max: Math.round(d.temperature_2m_max[i]),
-						min: Math.round(d.temperature_2m_min[i]),
+						max: toTemp(units, d.temperature_2m_max[i]),
+						min: toTemp(units, d.temperature_2m_min[i]),
 						prob: d.precipitation_probability_max[i],
 						humidity: Math.round(d.relative_humidity_2m_mean[i]),
 						precip: d.precipitation_sum[i],
-						wind: `${windDir(d.wind_direction_10m_dominant[i])} ${Math.round(d.wind_speed_10m_max[i])} km/h`,
-						gusts: Math.round(d.wind_gusts_10m_max[i]),
+						wind: `${windDir(d.wind_direction_10m_dominant[i])} ${windText(units, d.wind_speed_10m_max[i])}`,
+						gusts: windText(units, d.wind_gusts_10m_max[i]),
 						uv: d.uv_index_max[i],
 						sunrise: d.sunrise[i].slice(11, 16),
 						sunset: d.sunset[i].slice(11, 16)
@@ -333,7 +347,7 @@
 </script>
 
 <svelte:head>
-	<title>{cur ? `${Math.round(cur.temperature_2m)}° · ${now?.label}` : 'Clima'}</title>
+	<title>{cur ? `${deg(units, cur.temperature_2m)} · ${now?.label}` : 'Clima'}</title>
 </svelte:head>
 
 <!-- Tile for the detail grids (por horas / por días). -->
@@ -380,7 +394,7 @@
 			<div class="flex shrink-0 items-center gap-2 text-sm text-fg/80">
 				{#if cur && now}
 					<WeatherIcon name={now.icon} label={now.label} class="size-8" />
-					<span>{Math.round(cur.temperature_2m)}°C</span>
+					<span>{toTemp(units, cur.temperature_2m)}{TEMP_UNITS[units.temp]}</span>
 				{/if}
 				<button
 					class="grid size-9 place-items-center rounded-full hover:bg-fg/10"
@@ -391,6 +405,14 @@
 					{#if mode === 'light'}<Sun size={18} />{:else if mode === 'dark'}<Moon
 							size={18}
 						/>{:else}<SunMoonIcon size={18} />{/if}
+				</button>
+				<button
+					class="grid size-9 place-items-center rounded-full hover:bg-fg/10"
+					onclick={() => unitsDialog.open()}
+					aria-label="Unidades"
+					title="Unidades"
+				>
+					<SlidersHorizontal size={18} />
 				</button>
 				<button
 					class="relative grid size-9 place-items-center rounded-full hover:bg-fg/10"
@@ -490,7 +512,9 @@
 						</div>
 						<div class="text-center">
 							<p class="text-7xl font-light">
-								{Math.round(cur.temperature_2m)}<span class="align-top text-3xl">°C</span>
+								{toTemp(units, cur.temperature_2m)}<span class="align-top text-3xl">
+									{TEMP_UNITS[units.temp]}
+								</span>
 							</p>
 							<p class="mt-2 text-lg">
 								<span class="text-amber-600 dark:text-amber-400">↑ {days[0].max}°</span>
@@ -508,18 +532,18 @@
 						</div>
 					</div>
 					<p class="text-center text-sm text-fg/70">
-						Sensación térmica {cur.apparent_temperature.toFixed(1)}°
+						Sensación térmica {deg(units, cur.apparent_temperature)}
 					</p>
 				</div>
 
 				<div class="card">
 					<h2 class="card-title">Próximas 24 horas</h2>
-					<HourlyStrip {hours} />
+					<HourlyStrip {hours} windUnit={WIND_UNITS[units.wind]} />
 				</div>
 
 				<div class="card">
 					<h2 class="card-title">Pronóstico de 5 días</h2>
-					<DayRanges days={days.slice(0, 5)} now={Math.round(cur.temperature_2m)} />
+					<DayRanges days={days.slice(0, 5)} now={toTemp(units, cur.temperature_2m)} />
 					<button
 						class="mt-2 ml-auto block rounded-full px-3 py-1.5 text-sm font-medium text-sky-700 hover:bg-fg/10 dark:text-sky-300"
 						onclick={() => (tab = 'dias')}
@@ -528,7 +552,7 @@
 					</button>
 				</div>
 
-				{#if gauges}<Gauges g={gauges} />{/if}
+				{#if gauges}<Gauges g={gauges} u={units} />{/if}
 
 				<div class="card">
 					<h2 class="card-title">Más condiciones</h2>
@@ -551,7 +575,7 @@
 						{@render cond(
 							'thermometer-colder',
 							'Punto de rocío',
-							`${cur.dew_point_2m.toFixed(0)}°`,
+							deg(units, cur.dew_point_2m),
 							'dew',
 							cur.dew_point_2m
 						)}
@@ -631,9 +655,9 @@
 						<div class="stats mt-4">
 							{@render stat('thermometer', 'Sensación', `${h.feels}°`)}
 							{@render stat('eye', 'Visibilidad', `${h.visibility.toFixed(0)} km`)}
-							{@render stat('barometer', 'Presión', `${h.pressure} hPa`)}
+							{@render stat('barometer', 'Presión', h.pressure)}
 							{@render stat('wind', 'Viento', h.wind)}
-							{@render stat('windsock', 'Ráfagas', `${h.gusts} km/h`)}
+							{@render stat('windsock', 'Ráfagas', h.gusts)}
 							{@render stat(uvIcon(h.uv), 'Índice UV', `${h.uv.toFixed(0)} ${uvLabel(h.uv)}`)}
 							{@render stat('humidity', 'Humedad', `${h.humidity}%`)}
 							{@render stat('thermometer-colder', 'Punto de rocío', `${h.dew}°`)}
@@ -669,7 +693,7 @@
 							{@render stat('raindrop', 'Precipitación', `${d.precip} mm`)}
 							{@render stat('humidity', 'Humedad media', `${d.humidity}%`)}
 							{@render stat('wind', 'Viento máx.', d.wind)}
-							{@render stat('windsock', 'Ráfagas', `${d.gusts} km/h`)}
+							{@render stat('windsock', 'Ráfagas', d.gusts)}
 							{@render stat(uvIcon(d.uv), 'UV máx.', `${d.uv.toFixed(0)} ${uvLabel(d.uv)}`)}
 							{@render stat('umbrella', 'Prob. de lluvia', `${d.prob}%`)}
 							{@render stat('sunrise', 'Amanecer', d.sunrise)}
@@ -700,6 +724,7 @@
 	</footer>
 </div>
 
+<UnitsDialog bind:this={unitsDialog} bind:units />
 <NotificationsDialog
 	bind:this={notifications}
 	bind:settings={notify}

@@ -211,3 +211,14 @@ test('healthAlerts flags unhealthy hours and current air', () => {
 		false
 	);
 });
+
+test('units convert like the mobile app', async () => {
+	const { t, windText, pressureText, DEFAULT_UNITS } = await import('./units.ts');
+	const us = { temp: 'F', wind: 'Kn', pressure: 'InHg' } as const;
+	assert.equal(t(DEFAULT_UNITS, 21.6), 22);
+	assert.equal(t(us, 20), 68);
+	assert.equal(windText(DEFAULT_UNITS, 12.04), '12\u00a0km/h');
+	assert.equal(windText(us, 18.52), '10\u00a0nudos');
+	assert.equal(pressureText(us, 1013.25), '29.92\u00a0inHg');
+	assert.equal(pressureText({ ...us, pressure: 'MmHg' }, 1013.25), '760\u00a0mmHg');
+});

@@ -3,6 +3,14 @@
 	import type { Snippet } from 'svelte';
 	import { feelsNote, pressureTrend, uvLabel, windName } from './weather.ts';
 	import InfoButton from './InfoButton.svelte';
+	import {
+		PRESSURE_UNITS,
+		deg,
+		pressureText,
+		pressureValue,
+		windText,
+		type Units
+	} from './units.ts';
 	import type { TopicId } from './glossary';
 
 	type GaugeData = {
@@ -20,7 +28,7 @@
 		sunset: string;
 		nowMin: number;
 	};
-	let { g }: { g: GaugeData } = $props();
+	let { g, u }: { g: GaugeData; u: Units } = $props();
 
 	// 240° ring opening at the bottom, in a 120×72 box.
 	const W = 120;
@@ -232,7 +240,7 @@
 	{@render tile(
 		'Humedad',
 		`${g.humidity} %`,
-		`Punto de rocío ${Math.round(g.dew)}°`,
+		`Punto de rocío ${deg(u, g.dew)}`,
 		`Humedad ${g.humidity} por ciento`,
 		humidityArt,
 		'humidity',
@@ -240,18 +248,18 @@
 	)}
 	{@render tile(
 		'Sensación real',
-		`${Math.round(g.feels)}°`,
+		deg(u, g.feels),
 		note,
-		`Sensación térmica ${Math.round(g.feels)}°, ${note}`,
+		`Sensación térmica ${deg(u, g.feels)}, ${note}`,
 		feelsArt,
 		'feels',
 		g.feels
 	)}
 	{@render tile(
 		windName(g.windDeg),
-		`${Math.round(g.windKmh)} km/h`,
-		`Rachas ${Math.round(g.gustsKmh)} km/h`,
-		`Viento del ${windName(g.windDeg)}, ${Math.round(g.windKmh)} km/h`,
+		windText(u, g.windKmh),
+		`Rachas ${windText(u, g.gustsKmh)}`,
+		`Viento del ${windName(g.windDeg)}, ${windText(u, g.windKmh)}`,
 		windArt,
 		'wind',
 		g.windKmh
@@ -267,9 +275,9 @@
 	)}
 	{@render tile(
 		'Presión',
-		g.pressure.toFixed(0),
-		trend ? `${trend} · hPa` : 'hPa',
-		`Presión ${g.pressure.toFixed(0)} hPa${trend ? `, ${trend.toLowerCase()}` : ''}`,
+		pressureValue(u, g.pressure),
+		trend ? `${trend} · ${PRESSURE_UNITS[u.pressure]}` : PRESSURE_UNITS[u.pressure],
+		`Presión ${pressureText(u, g.pressure)}${trend ? `, ${trend.toLowerCase()}` : ''}`,
 		pressureArt,
 		'pressure',
 		g.pressure

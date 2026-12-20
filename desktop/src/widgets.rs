@@ -5,10 +5,11 @@
 use crate::location::config_file;
 use crate::map::{BaseMap, MapCanvas};
 use crate::theme::{Palette, palette, tint};
+use crate::units::Units;
 use crate::weather::{moon_phase, sky};
 use crate::{
-    App, BOLD, L_MINUS, L_PAUSE, L_PLAY, L_PLUS, MEDIUM, Mode, Msg, f0, icon, lucide, pill,
-    short_date, start_hour,
+    App, BOLD, L_MINUS, L_PAUSE, L_PLAY, L_PLUS, MEDIUM, Mode, Msg, icon, lucide, pill, short_date,
+    start_hour,
 };
 use iced::widget::{
     button, canvas, column, container, mouse_area, responsive, row, slider, space, stack, text,
@@ -473,8 +474,8 @@ impl App {
     fn taskbar_widget(&self, p: Palette) -> Element<'_, Msg> {
         let f = self.f.as_ref().unwrap();
         let s = sky(f.current.weather_code, f.current.is_day);
-        let temp = f0(f.current.temperature);
-        let feels = f0(f.current.apparent_temperature);
+        let temp = self.units.t(f.current.temperature);
+        let feels = self.units.t(f.current.apparent_temperature);
         responsive(move |size| {
             let h = size.height;
             row![
@@ -502,6 +503,7 @@ impl App {
     fn weather_widget(&self, p: Palette) -> Element<'_, Msg> {
         let f = self.f.as_ref().unwrap();
         let place = self.place_name().to_string();
+        let u = self.units;
         responsive(move |size| {
             let k = (size.width / 300.0)
                 .min(size.height / 190.0)
@@ -523,26 +525,24 @@ impl App {
                 row![
                     icon(&s.icon, 84.0 * k),
                     column![
-                        text(format!("{}°", f0(c.temperature)))
-                            .size(52.0 * k)
-                            .font(iced::Font {
-                                weight: iced::font::Weight::Light,
-                                ..iced::Font::DEFAULT
-                            }),
+                        text(u.deg(c.temperature)).size(52.0 * k).font(iced::Font {
+                            weight: iced::font::Weight::Light,
+                            ..iced::Font::DEFAULT
+                        }),
                         text(s.label).size(15.0 * k),
                     ]
                 ]
                 .spacing(10.0 * k)
                 .align_y(Alignment::Center),
                 row![
-                    text(format!("Sensación {}°", f0(c.apparent_temperature)))
+                    text(format!("Sensación {}", u.deg(c.apparent_temperature)))
                         .size(13.0 * k)
                         .color(p.muted),
                     space::horizontal(),
                     text(format!(
                         "↑{}°  ↓{}°",
-                        d.max.first().map_or("—".into(), |v| f0(*v)),
-                        d.min.first().map_or("—".into(), |v| f0(*v))
+                        d.max.first().map_or("—".into(), |v| u.t(*v)),
+                        d.min.first().map_or("—".into(), |v| u.t(*v))
                     ))
                     .size(13.0 * k)
                     .color(p.muted),
@@ -559,7 +559,7 @@ impl App {
                             .size(12.0 * k)
                             .color(p.muted),
                         icon(&sky(h.weather_code[i], h.is_day[i]).icon, 36.0 * k),
-                        text(format!("{}°", f0(h.temperature[i]))).size(14.0 * k),
+                        text(u.deg(h.temperature[i])).size(14.0 * k),
                     ]
                     .align_x(Alignment::Center)
                     .width(Fill)
@@ -717,7 +717,38 @@ impl App {
             .spacing(6)
         };
         let section = |title: &'static str| text(title).size(15).font(BOLD);
+        let u = self.units;
+        // One labeled row of unit chips; picking one saves the whole set (mobile: SettingsSheet "Unidades").
+        let unit_row = |label: &'static str, items: Vec<(&'static str, bool, Msg)>| {
+            column![text(label).size(13).color(p.muted), chips(items)].spacing(4)
+        };
         let mut col = column![
+            section("Unidades"),
+            unit_row(
+                "Temperatura",
+                crate::units::TEMPS
+                    .iter()
+                    .map(|&(v, l)| (l, u.temp == v, Msg::Units(Units { temp: v, ..u })))
+                    .collect()
+            ),
+            unit_row(
+                "Viento",
+                crate::units::WINDS
+                    .iter()
+                    .map(|&(v, l)| (l, u.wind == v, Msg::Units(Units { wind: v, ..u })))
+                    .collect()
+            ),
+            unit_row(
+                "Presión",
+                crate::units::PRESSURES
+                    .iter()
+                    .map(|&(v, l)| (l, u.pressure == v, Msg::Units(Units { pressure: v, ..u })))
+                    .collect()
+            ),
+            text("Los avisos, las leyendas del mapa y los rangos de los botones «i» siguen en °C, km/h y hPa.")
+                .size(12)
+                .color(p.muted),
+            space().height(6),
             section("Notificaciones"),
             switch(
                 "Lluvia que empieza o termina en la próxima hora",

@@ -15,6 +15,7 @@ mod mvt;
 mod notify;
 mod theme;
 mod tray;
+mod units;
 mod weather;
 mod widgets;
 
@@ -167,6 +168,7 @@ enum Msg {
     // Notifications
     NotifyStartEnd(bool),
     NotifyUmbrella(bool),
+    Units(units::Units),
     NotifyRadius(bool),
     NotifyKm(u32),
     NotifyExtreme(bool),
@@ -220,6 +222,7 @@ struct App {
     wview: View, // the radar widget pans and zooms on its own
     panel: bool, // notification and widget settings in place of the tab content
     notify: notify::Settings,
+    units: units::Units,
     born: Instant, // the mascot's animation clock
 }
 
@@ -271,6 +274,7 @@ impl App {
             wview: View::new(coords.lat, coords.lon),
             panel: false,
             notify: notify::load(),
+            units: units::load(),
             born: Instant::now(),
         };
         let mut app = app;
@@ -623,7 +627,7 @@ impl App {
                 tray::set_tooltip(&format!(
                     "Weather Viwer · {} · {}° {}",
                     self.place_name_for(&f),
-                    f0(f.current.temperature),
+                    self.units.t(f.current.temperature),
                     sky(f.current.weather_code, f.current.is_day).label
                 ));
                 self.f = Some(f);
@@ -869,6 +873,10 @@ impl App {
             Msg::Panel => self.panel = !self.panel,
             Msg::NotifyStartEnd(v) => self.set_notify(|n| n.start_end = v),
             Msg::NotifyUmbrella(v) => self.set_notify(|n| n.umbrella = v),
+            Msg::Units(u) => {
+                self.units = u;
+                units::save(u);
+            }
             Msg::NotifyRadius(v) => self.set_notify(|n| n.radius = v),
             Msg::NotifyKm(km) => self.set_notify(|n| n.km = km),
             Msg::NotifyExtreme(v) => self.set_notify(|n| n.extreme = v),
@@ -1245,7 +1253,12 @@ impl App {
                 let s = sky(f.current.weather_code, f.current.is_day);
                 row![
                     icon(&s.icon, 44.0),
-                    text(format!("{}°C", f0(f.current.temperature))).size(20)
+                    text(format!(
+                        "{}{}",
+                        self.units.t(f.current.temperature),
+                        self.units.temp_label()
+                    ))
+                    .size(20)
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center)
@@ -1476,15 +1489,19 @@ impl App {
                     .width(Fill),
                     column![
                         row![
-                            text(f0(cur.temperature)).size(72).font(Font {
+                            text(self.units.t(cur.temperature)).size(72).font(Font {
                                 weight: font::Weight::Light,
                                 ..Font::DEFAULT
                             }),
-                            text("°C").size(26)
+                            text(self.units.temp_label()).size(26)
                         ],
                         row![
-                            text(format!("↑ {}°", f0(d.max[0]))).size(18).color(p.max),
-                            text(format!("↓ {}°", f0(d.min[0]))).size(18).color(p.min)
+                            text(format!("↑ {}", self.units.deg(d.max[0])))
+                                .size(18)
+                                .color(p.max),
+                            text(format!("↓ {}", self.units.deg(d.min[0])))
+                                .size(18)
+                                .color(p.min)
                         ]
                         .spacing(12),
                     ]
@@ -1524,8 +1541,8 @@ impl App {
                 .align_y(Alignment::Center),
                 container(
                     text(format!(
-                        "Sensación térmica {}°",
-                        f1(cur.apparent_temperature)
+                        "Sensación térmica {}",
+                        self.units.deg(cur.apparent_temperature)
                     ))
                     .size(14)
                     .color(p.muted)
@@ -1575,7 +1592,7 @@ impl App {
             (
                 "thermometer-colder",
                 "Punto de rocío",
-                format!("{}°", f0(cur.dew_point)),
+                self.units.deg(cur.dew_point),
                 "dew",
                 cur.dew_point,
             ),
@@ -1660,7 +1677,7 @@ impl App {
                 .size(13)
                 .color(p.accent)
                 .width(44),
-                text(format!("{}°", f0(d.min[i])))
+                text(self.units.deg(d.min[i]))
                     .color(p.muted)
                     .width(36)
                     .align_x(Alignment::End),
@@ -1674,7 +1691,7 @@ impl App {
                 })
                 .width(Fill)
                 .height(16),
-                text(format!("{}°", f0(d.max[i]))).font(MEDIUM).width(36),
+                text(self.units.deg(d.max[i])).font(MEDIUM).width(36),
             ]
             .spacing(8)
             .align_y(Alignment::Center)
@@ -1727,14 +1744,14 @@ impl App {
             (
                 "Humedad".into(),
                 format!("{} %", cur.humidity),
-                format!("Punto de rocío {}°", f0(cur.dew_point)),
+                format!("Punto de rocío {}", self.units.deg(cur.dew_point)),
                 Dial::Humidity(cur.humidity),
                 "humidity",
                 Some(cur.humidity as f64),
             ),
             (
                 "Sensación real".into(),
-                format!("{}°", f0(cur.apparent_temperature)),
+                self.units.deg(cur.apparent_temperature),
                 note.into(),
                 Dial::Feels(cur.apparent_temperature),
                 "feels",
@@ -1742,8 +1759,8 @@ impl App {
             ),
             (
                 wind_name(cur.wind_direction).into(),
-                format!("{} km/h", f0(cur.wind_speed)),
-                format!("Rachas {} km/h", f0(cur.wind_gusts)),
+                self.units.wind(cur.wind_speed),
+                format!("Rachas {}", self.units.wind(cur.wind_gusts)),
                 Dial::Wind(cur.wind_direction),
                 "wind",
                 Some(cur.wind_speed),
@@ -1758,8 +1775,10 @@ impl App {
             ),
             (
                 "Presión".into(),
-                f0(cur.pressure),
-                trend.map_or("hPa".into(), |t| format!("{t} · hPa")),
+                self.units.pressure_value(cur.pressure),
+                trend.map_or(self.units.pressure_label().into(), |t| {
+                    format!("{t} · {}", self.units.pressure_label())
+                }),
                 Dial::Pressure(cur.pressure),
                 "pressure",
                 Some(cur.pressure),
@@ -1814,7 +1833,12 @@ impl App {
             .into()
         }));
         let line = canvas(Lines {
-            series: vec![(idx.iter().map(|&i| h.temperature[i]).collect(), p.max)],
+            series: vec![(
+                idx.iter()
+                    .map(|&i| self.units.tf(h.temperature[i]))
+                    .collect(),
+                p.max,
+            )],
             text: p.fg,
         })
         .width(slot * idx.len() as f32)
@@ -1859,7 +1883,10 @@ impl App {
             .into()
         }));
         let line = canvas(Lines {
-            series: vec![(d.max.clone(), p.max), (d.min.clone(), p.min)],
+            series: vec![
+                (d.max.iter().map(|&c| self.units.tf(c)).collect(), p.max),
+                (d.min.iter().map(|&c| self.units.tf(c)).collect(), p.min),
+            ],
             text: p.fg,
         })
         .width(Fill)
@@ -1889,9 +1916,7 @@ impl App {
                 })
                 .size(14)
                 .width(56),
-                text(format!("{}°", f0(h.temperature[i])))
-                    .size(18)
-                    .width(48),
+                text(self.units.deg(h.temperature[i])).size(18).width(48),
                 icon(&s.icon, 36.0),
                 text(s.label).size(14).width(Fill),
                 prob(p, h.precipitation_probability[i]),
@@ -1900,7 +1925,7 @@ impl App {
                 (
                     "thermometer".to_string(),
                     "Sensación",
-                    format!("{}°", f0(h.apparent_temperature[i])),
+                    self.units.deg(h.apparent_temperature[i]),
                 ),
                 (
                     "eye".into(),
@@ -1910,21 +1935,21 @@ impl App {
                 (
                     "barometer".into(),
                     "Presión",
-                    format!("{} hPa", f0(h.pressure[i])),
+                    self.units.pressure(h.pressure[i]),
                 ),
                 (
                     "wind".into(),
                     "Viento",
                     format!(
-                        "{} {} km/h",
+                        "{} {}",
                         wind_dir(h.wind_direction[i]),
-                        f0(h.wind_speed[i])
+                        self.units.wind(h.wind_speed[i])
                     ),
                 ),
                 (
                     "windsock".into(),
                     "Ráfagas",
-                    format!("{} km/h", f0(h.wind_gusts[i])),
+                    self.units.wind(h.wind_gusts[i]),
                 ),
                 (
                     uv_icon(h.uv_index[i]),
@@ -1935,7 +1960,7 @@ impl App {
                 (
                     "thermometer-colder".into(),
                     "Punto de rocío",
-                    format!("{}°", f0(h.dew_point[i])),
+                    self.units.deg(h.dew_point[i]),
                 ),
                 (
                     "raindrop".into(),
@@ -1964,7 +1989,12 @@ impl App {
                 .width(56),
                 icon(&s.icon, 40.0),
                 text(s.label).size(14).width(Fill),
-                text(format!("{}°/{}°", f0(d.max[i]), f0(d.min[i]))).font(MEDIUM),
+                text(format!(
+                    "{}/{}",
+                    self.units.deg(d.max[i]),
+                    self.units.deg(d.min[i])
+                ))
+                .font(MEDIUM),
                 prob(p, d.precipitation_probability[i]),
             ];
             let stats = vec![
@@ -1982,15 +2012,15 @@ impl App {
                     "wind".into(),
                     "Viento",
                     format!(
-                        "{} {} km/h",
+                        "{} {}",
                         wind_dir(d.wind_direction[i]),
-                        f0(d.wind_speed_max[i])
+                        self.units.wind(d.wind_speed_max[i])
                     ),
                 ),
                 (
                     "windsock".into(),
                     "Ráfagas",
-                    format!("{} km/h", f0(d.wind_gusts_max[i])),
+                    self.units.wind(d.wind_gusts_max[i]),
                 ),
                 (
                     uv_icon(d.uv_index_max[i]),

@@ -7,10 +7,10 @@
 		temp: number;
 		prob: number;
 		windDeg: number;
-		windKmh: number;
+		windSpeed: string; // in the chosen unit
 		sky: { label: string; icon: string };
 	};
-	let { hours }: { hours: Hour[] } = $props();
+	let { hours, windUnit }: { hours: Hour[]; windUnit: string } = $props();
 
 	// Temperature line across the columns: 64 px each, labels above the points.
 	const COL = 64;
@@ -85,8 +85,8 @@
 					>
 						<Navigation2 size={14} fill="currentColor" style="rotate: {h.windDeg + 180}deg" />
 					</span>
-					<span class="text-xs leading-none tabular-nums">{h.windKmh}</span>
-					<span class="text-[10px] leading-none text-fg/60">km/h</span>
+					<span class="text-xs leading-none tabular-nums">{h.windSpeed}</span>
+					<span class="text-[10px] leading-none text-fg/60">{windUnit}</span>
 				</li>
 			{/each}
 		</ul>
