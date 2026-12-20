@@ -39,6 +39,11 @@ export default defineConfig(
 		}
 	},
 	{
+		// node:test's test() returns a promise the runner tracks itself.
+		files: ['**/*.test.ts'],
+		rules: { '@typescript-eslint/no-floating-promises': 'off' }
+	},
+	{
 		// Override or add rule settings here, such as:
 		// 'svelte/button-has-type': 'error'
 		rules: {}

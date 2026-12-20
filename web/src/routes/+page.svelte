@@ -44,12 +44,12 @@
 	} from '#lib/notify.ts';
 	import PrivacyDrawer from '#lib/PrivacyDrawer.svelte';
 	import { api } from '#lib/api.ts';
+	import type { Forecast, WeatherResponse } from '#lib/forecast.ts';
 	import {
 		ALERT_ICONS,
 		aqiLevel,
 		extremeAlerts,
 		healthAlerts,
-		type HealthHourly,
 		type HealthId,
 		mascot,
 		nearbyAlert,
@@ -59,7 +59,6 @@
 		stormAlert,
 		themeAt,
 		umbrellaAlert,
-		type Hourly,
 		type Storm,
 		uvIcon,
 		uvLabel,
@@ -79,15 +78,13 @@
 
 	let tab = $state<Tab>('ahora');
 	let place = $state(DEFAULT);
-	// shortcut: Open-Meteo JSON is untyped; add interfaces once the backend has its own DTOs.
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	let data = $state<any>();
+	let data = $state<WeatherResponse>();
 	let error = $state('');
 	let notify = $state(loadSettings());
 	let units = $state(loadUnits());
-	let unitsDialog: UnitsDialog;
+	let unitsDialog: { open(): void };
 	let storms = $state<Storm[]>([]);
-	let notifications: NotificationsDialog;
+	let notifications: { open(): void };
 	// Keeps this browser's Web Push registration in step with the switches and a ~25 km cell (the exact
 	// position never goes to it). Runs on every visit too, which tells the backend the browser is alive.
 	const pushKey = $derived(
@@ -101,7 +98,7 @@
 	// Real-time (Web Push) notifications only with the privacy notice accepted; asked until answered.
 	let consent = $state(loadConsent());
 	let askConsent = $state(loadConsent() === null);
-	let drawer: PrivacyDrawer;
+	let drawer: { focus(): void };
 	$effect(() => {
 		const [kinds, lat, lon, km] = JSON.parse(pushKey) as [string[], number, number, number];
 		if (consent?.accepted) syncPushSoon(kinds, lat, lon, km);
@@ -132,10 +129,10 @@
 				loadStorms(p)
 			]);
 			if (!res.ok) throw new Error(await res.text());
-			data = await res.json();
+			data = (await res.json()) as WeatherResponse;
 			storms = s;
 			error = '';
-			checkAlerts();
+			void checkAlerts();
 		} catch (e) {
 			error = `No se pudo cargar el clima: ${(e as Error).message}`;
 		}
@@ -147,13 +144,13 @@
 			if (msg) send(msg);
 		}
 		if (notify.umbrella) {
-			const u = umbrellaAlert(f.hourly, start, cur.time);
+			const u = umbrellaAlert(f!.hourly, start, cur.time);
 			if (u) send(u.text, { key: u.key, ttl: 86_400_000 });
 		}
 		if (notify.radius) {
 			const res = await fetch(api(`/api/nearby?lat=${place.lat}&lon=${place.lon}&km=${notify.km}`));
 			if (res.ok) {
-				const n = await res.json();
+				const n = (await res.json()) as { points: { bearing: number; mm: number }[]; km: number };
 				const msg = nearbyAlert(n.points, n.km);
 				if (msg) send(msg);
 			}
@@ -180,7 +177,7 @@
 
 	// "2026-12-16T15:00" → "ahora" / "hoy 15:00" / "mañana 15:00", relative to the forecast's current time.
 	function when(at: string) {
-		const c: string = cur.time;
+		const c = cur.time;
 		if (at.slice(0, 13) === c.slice(0, 13)) return 'ahora';
 		return `${at.slice(0, 10) === c.slice(0, 10) ? 'hoy' : 'mañana'} ${at.slice(11, 16)}`;
 	}
@@ -216,19 +213,19 @@
 	onMount(() => {
 		const clock = setInterval(() => (clockTheme = themeAt(new Date())), 60_000);
 		// The backend caches for 10 min, so refreshing faster would only return the same data.
-		const refresh = setInterval(() => load(place), REFRESH_MS);
-		(async () => {
+		const refresh = setInterval(() => void load(place), REFRESH_MS);
+		void (async () => {
 			const perm = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
 			// Without a granted permission the prompt can hang forever, so show the default meanwhile.
-			if (perm?.state !== 'granted') load(DEFAULT);
+			if (perm?.state !== 'granted') void load(DEFAULT);
 			navigator.geolocation?.getCurrentPosition(
 				(pos) =>
-					load({
+					void load({
 						lat: +pos.coords.latitude.toFixed(4),
 						lon: +pos.coords.longitude.toFixed(4),
 						label: 'Mi ubicación'
 					}),
-				() => !data && load(DEFAULT)
+				() => !data && void load(DEFAULT)
 			);
 		})();
 		return () => {
@@ -238,7 +235,8 @@
 	});
 
 	const f = $derived(data?.forecast);
-	const cur = $derived(f?.current);
+	// shortcut: typed as present; every use sits behind the `!f` guard or an `f ?` check, revisit with a loaded-state type.
+	const cur = $derived(f?.current as Forecast['current']);
 	const aq = $derived(data?.air_quality?.current);
 	const now = $derived(cur ? sky(cur.weather_code, !!cur.is_day) : null);
 
@@ -247,9 +245,9 @@
 		const h = f.hourly;
 		const start = Math.max(
 			0,
-			h.time.findIndex((t: string) => t.slice(0, 13) === cur.time.slice(0, 13))
+			h.time.findIndex((t) => t.slice(0, 13) === cur.time.slice(0, 13))
 		);
-		return h.time.slice(start, start + 24).map((t: string, k: number) => {
+		return h.time.slice(start, start + 24).map((t, k) => {
 			const i = start + k;
 			return {
 				time: k === 0 ? 'Ahora' : t.slice(11, 16),
@@ -273,7 +271,7 @@
 
 	const days = $derived(
 		f
-			? f.daily.time.map((t: string, i: number) => {
+			? f.daily.time.map((t, i) => {
 					const d = f.daily;
 					const date = new Date(`${t}T12:00`);
 					return {
@@ -307,16 +305,12 @@
 		f
 			? Math.max(
 					0,
-					(f.hourly.time as string[]).findIndex(
-						(t) => t.slice(0, 13) === (cur.time as string).slice(0, 13)
-					)
+					f.hourly.time.findIndex((t) => t.slice(0, 13) === cur.time.slice(0, 13))
 				)
 			: 0
 	);
-	const alerts = $derived(f ? extremeAlerts(f.hourly as Hourly, start) : []);
-	const health = $derived(
-		f ? healthAlerts(f.hourly as HealthHourly, start, aq?.us_aqi ?? null) : []
-	);
+	const alerts = $derived(f ? extremeAlerts(f.hourly, start) : []);
+	const health = $derived(f ? healthAlerts(f.hourly, start, aq?.us_aqi ?? null) : []);
 	const AQI_MAX = 300;
 
 	const penguin = $derived(
@@ -326,7 +320,7 @@
 		if (!f) return null;
 		const start = Math.max(
 			0,
-			f.hourly.time.findIndex((t: string) => t.slice(0, 13) === cur.time.slice(0, 13))
+			f.hourly.time.findIndex((t) => t.slice(0, 13) === cur.time.slice(0, 13))
 		);
 		return {
 			uv: cur.uv_index,
@@ -729,6 +723,6 @@
 	bind:this={notifications}
 	bind:settings={notify}
 	realtime={!!consent?.accepted}
-	onRealtime={(on) => void setRealtime(on)}
+	onRealtime={(on: boolean) => void setRealtime(on)}
 />
 <PrivacyDrawer bind:this={drawer} bind:open={askConsent} onDecide={decideRealtime} />

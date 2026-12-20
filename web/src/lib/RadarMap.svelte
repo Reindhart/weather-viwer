@@ -182,8 +182,13 @@
 	}
 
 	async function loadFrames(m: maplibregl.Map, styleLoaded: () => boolean) {
-		const data = await (await fetch('https://api.rainviewer.com/public/weather-maps.json')).json();
-		const fresh: { time: number; path: string }[] = data.radar.past; // free tier: past ~2 h only, nowcast comes back empty
+		const data = (await (
+			await fetch('https://api.rainviewer.com/public/weather-maps.json')
+		).json()) as {
+			host: string;
+			radar: { past: { time: number; path: string }[] };
+		};
+		const fresh = data.radar.past; // free tier: past ~2 h only, nowcast comes back empty
 		if (fresh.at(-1)?.time === frames.at(-1)?.time) return;
 		// Drop frames that fell out of the 2 h window.
 		for (const f of frames) {
@@ -229,7 +234,7 @@
 			styleLoaded = true;
 			addOverlays(m);
 		});
-		loadFrames(m, () => styleLoaded);
+		void loadFrames(m, () => styleLoaded);
 		void loadGrid();
 		// One probe tells whether the OpenWeather key works, instead of a wall of tile errors.
 		fetch(api('/api/tiles/clouds_new/0/0/0.png')).then(
@@ -245,7 +250,7 @@
 		});
 
 		const refresh = setInterval(() => {
-			loadFrames(m, () => styleLoaded);
+			void loadFrames(m, () => styleLoaded);
 			void loadGrid();
 		}, REFRESH_MS);
 		const clock = setInterval(() => (now = Date.now()), 30_000);

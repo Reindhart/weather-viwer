@@ -1,10 +1,13 @@
 <script lang="ts" module>
 	// Meteocons (MIT, Bas Milius): animated SVGs, served as URLs so the browser caches them.
-	const ICONS = import.meta.glob('/node_modules/@bybas/weather-icons/production/fill/all/*.svg', {
-		eager: true,
-		query: '?url',
-		import: 'default'
-	}) as Record<string, string>;
+	const ICONS = import.meta.glob<string>(
+		'/node_modules/@bybas/weather-icons/production/fill/all/*.svg',
+		{
+			eager: true,
+			query: '?url',
+			import: 'default'
+		}
+	);
 	const url = (name: string) =>
 		ICONS[`/node_modules/@bybas/weather-icons/production/fill/all/${name}.svg`];
 </script>
